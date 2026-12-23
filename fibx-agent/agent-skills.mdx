@@ -3,7 +3,7 @@ title: "Agent Skills"
 description: "Pre-built skills that enable AI agents to execute DeFi operations through the fibx CLI using natural language prompts."
 ---
 
-[fibx-skills](https://github.com/Fibrous-Finance/fibx-skills) is a collection of eleven agent skills that wrap the `fibx` CLI for use by AI agents. Each skill defines a specific capability — authentication, the signing policy, balances, portfolio inspection, transfers, swaps, DeFi management, and transaction verification — with structured rules, allowed tools, and error handling.
+[fibx-skills](https://github.com/Fibrous-Finance/fibx-skills) is a collection of eleven agent skills that wrap the `fibx` CLI for use by AI agents. Each skill defines a specific capability — authentication, the signing policy, balances, portfolio inspection, transfers, swaps, DeFi management, transaction lookup, and diagnosis — with structured rules, allowed tools, and error handling.
 
 Skills follow the [Agent Skills](https://agentskills.io) specification and can be imported into any compatible agent framework.
 
@@ -11,7 +11,7 @@ Skills follow the [Agent Skills](https://agentskills.io) specification and can b
 
 Each skill is a structured YAML+Markdown file that defines:
 
-- **Allowed tools** — The CLI command patterns declared by the installed skill
+- **Allowed tools** — The CLI commands that the agent may run without asking you
 - **Rules** — Constraints and safety checks the agent must follow
 - **Parameters** — Inputs the agent extracts from the user's natural language prompt
 - **Error handling** — How the agent should respond to specific failures
@@ -45,11 +45,25 @@ git clone https://github.com/Fibrous-Finance/fibx-skills.git
 No separate installation of `fibx` is needed — all skills use `npx fibx@latest`.
 
 <Note>
-  Skills require Node.js 18+ and are compatible with fibx CLI v0.10.x.
-  The installed `SKILL.md` files are the source of truth for allowed-tool
-  patterns and rules; the summaries below describe the current published
+  Skills require Node.js 20.17+, 22.13+ or 24+ and are compatible with fibx CLI
+  v0.11.x. The installed `SKILL.md` files are the source of truth for
+  allowed-tool patterns and rules; the summaries below describe the published
   skills and may change independently of this page.
 </Note>
+
+## What an Agent May Do Alone
+
+The skills pre-approve only commands that read, and `--simulate` previews.
+Everything that signs, or that changes the policy, the session or an RPC
+endpoint, goes through your agent's own permission prompt.
+
+<Warning>
+  Allowed tools are not a safety boundary: they do not stop an agent from running
+  other commands. To let one act unattended, set a [signing
+  policy](/fibx-agent/signing#the-local-signing-policy) with daily limits first,
+  then allow single commands such as `Bash(npx fibx@latest trade *)` in your
+  agent's settings. Leave `policy` out: an agent that can clear the limits has none.
+</Warning>
 
 ---
 
@@ -59,62 +73,62 @@ No separate installation of `fibx` is needed — all skills use `npx fibx@latest
   <Accordion title="quote" icon="tag">
     **Category:** Read-Only
 
-    Fetches a swap price without a wallet or a session, so an agent can answer a pricing question for a user who has not logged in — and then offer `authenticate-wallet` if they want to execute.
+    Fetches a swap price, and lists or looks up the tokens of a chain, without a wallet or a session. So an agent can answer a pricing question for a user who has not logged in — and then offer `authenticate-wallet` if they want to execute.
 
     ### Allowed Tools
     ```
     Bash(npx fibx@latest quote *)
+    Bash(npx fibx@latest tokens *)
+    Bash(npx fibx@latest tokens)
     ```
 
     ### Rules
     1. Never require or suggest authentication before quoting — this skill needs none.
     2. If the user specifies a chain, include `--chain <name>`; otherwise default to `base` and say so.
     3. Default slippage is 0.5%. Include `--slippage` only when the user explicitly requests another value.
-    4. Direct native/wrapped-native pairs return a 1:1 wrap or unwrap quote.
-    5. After quoting, offer `trade` as the execution step, noting that it does require a session.
+    4. Report the minimum received and the price impact with the price. An impact of `unknown` means that a price is missing, not that it is zero.
+    5. Direct native/wrapped-native pairs return a 1:1 wrap or unwrap quote.
+    6. To execute, go on to `trade` and pass the quote's minimum as `--min-received`.
 
     ### Trigger Examples
     | User Prompt | Action |
     | --- | --- |
     | "How much USDC for 0.1 ETH?" | `quote 0.1 ETH USDC` |
     | "What's the MON price in USDC?" | `quote 1 MON USDC --chain monad` |
+    | "Which dollar tokens are on Monad?" | `tokens usd --chain monad` |
   </Accordion>
 
   <Accordion title="authenticate-wallet" icon="key">
     **Category:** Auth
 
-    Manages the wallet session. This skill must run before any other wallet operation. Three signing paths are available, and they are peers — `auth setup` presents the choice:
+    Manages the wallet session. This skill must run before any other wallet operation. Three signing paths are available, and they are peers:
 
     - **Your own wallet** (`auth connect`) — pair a wallet you already have over WalletConnect. Every transaction is approved on the phone; nothing is signed on the machine.
-    - **Privy server wallet** (`auth login` + `auth verify`) — a server-managed wallet via email OTP; runs unattended, bounded by Privy's policy and the local one.
-    - **Imported private key** (`auth import`) — encrypted locally; runs unattended, bounded by the local signing policy **alone**.
+    - **Privy server wallet** (`auth login` + `auth verify`) — a server-managed wallet via email OTP; runs unattended for 7 days at a time, limited by Privy's policy and the local one.
+    - **Imported private key** (`auth import`) — encrypted locally; runs unattended, limited by the local signing policy **alone**.
 
     ### Allowed Tools
     ```
-    Bash(npx fibx@latest auth setup)
-    Bash(npx fibx@latest auth connect *)
-    Bash(npx fibx@latest auth login *)
-    Bash(npx fibx@latest auth verify *)
-    Bash(npx fibx@latest auth import)
-    Bash(npx fibx@latest auth logout)
     Bash(npx fibx@latest status)
+    Bash(npx fibx@latest status --json)
     ```
 
     ### Rules
-    1. If the user has not said how they want to sign, run `auth setup` or ask. Do not default to Privy.
-    2. Never ask the user for a private key. `auth import` prompts for it in the terminal.
-    3. Before `auth import`, warn: _"Your private key will be encrypted with AES-256-GCM and stored on this machine. With an imported key, the local signing policy is the only thing bounding what this wallet signs — I can set one with the `policy` skill. Proceed?"_
-    4. `auth login` must complete before `auth verify` — they are sequential steps.
-    5. `auth connect` prints a QR and waits; tell the user to scan it with their wallet and approve. Every later `trade` or `send` blocks until they approve it on the phone.
-    6. After any of these, run `status` to confirm the session. Any of them replaces the active session; say so before switching.
-    7. Never store or log private keys, OTP codes, pairing URIs, or session data.
+    1. If the user has not said how they want to sign, show them the three paths and ask. Do not default to Privy.
+    2. `auth setup` and `auth import` ask questions, so the user runs them in their own terminal.
+    3. Never ask the user for a private key, read a file that holds one, or relay one.
+    4. Before `auth import`, warn: _"Your private key will be encrypted with AES-256-GCM and stored on this machine. With an imported key, the local signing policy is the only thing bounding what this wallet signs — I can set one with the `policy` skill. Proceed?"_
+    5. Any of these replaces the active session; say so before switching. If that would delete an imported key, ask the user, and never pass `--yes` unless they asked for the key to be deleted.
+    6. With `auth connect`, every later `trade` or `send` waits until the user approves it on the phone.
+    7. After any of these, run `status` to confirm the session.
+    8. Never store or log private keys, OTP codes, or session data. Show a pairing URI to the user only.
 
     ### Trigger Examples
     | User Prompt | Action |
     | --- | --- |
-    | "Which wallet setup should I use?" | `auth setup` |
+    | "Which wallet setup should I use?" | Explain the three paths and ask |
     | "Connect my own wallet" / "Use my MetaMask" | `auth connect` |
-    | "Import my private key" | `auth import` |
+    | "Import my private key" | Warn, then have the user run `auth import` |
     | "Log me in with user@example.com" | `auth login` then `auth verify` |
     | "Log me out" | `auth logout` |
   </Accordion>
@@ -122,27 +136,32 @@ No separate installation of `fibx` is needed — all skills use `npx fibx@latest
   <Accordion title="policy" icon="shield-halved">
     **Category:** Auth
 
-    Reads and changes the local signing policy — a file on the user's machine that caps the native value per chain, allowlists chains and destinations, and expires. FibX evaluates it before every signature on all three signing paths. Use it when a transaction is refused with `POLICY_BLOCKED`, or when the user wants to bound what the wallet can sign. No session is needed.
+    Reads and changes the local signing policy — a file on the user's machine that limits the native coin and tokens per transaction and per day, recipients, chains, slippage and network fees, and can expire. FibX checks it before every signature on all three signing paths. Use it when a transaction is refused with `POLICY_BLOCKED`, or when the user wants to limit what the wallet can sign or who it can pay. No session is needed.
 
     ### Allowed Tools
     ```
-    Bash(npx fibx@latest policy *)
+    Bash(npx fibx@latest policy show)
+    Bash(npx fibx@latest policy show --json)
+    Bash(npx fibx@latest status)
     ```
 
     ### Rules
-    1. Propose a concrete value and explain what it bounds; set it only after the user agrees.
-    2. `maxValue` bounds native value only — an ERC-20 transfer reaches the policy with `value: 0`. Only `allowedDestinations` bounds where tokens go. Never tell the user the cap limits token amounts.
-    3. On the imported-key path this file is the only bound. If `policy show` shows nothing on a private-key session, recommend at least a `maxValue` before any `trade` or `send`.
-    4. A refusal names its rule. Relay the rule and limit and ask; do not retry, and do not loosen the rule unasked.
-    5. `policy clear` with no rule removes the whole policy and asks for confirmation. Never pass `-y` unless the user explicitly asked to remove everything.
+    1. A refusal is the user's decision. Report the rule it names and stop: do not loosen the rule, split the amount, or take another route.
+    2. Loosening needs the user's explicit request: a higher limit, a longer list, a later `expiry`, any `policy clear`.
+    3. Never run `policy clear` without a rule, or with `--yes`, unless the user asked to remove the whole policy.
+    4. Propose a concrete value and explain what it limits; set it only after the user agrees.
+    5. `maxValue` and `dailyValue` see the native coin only. Each token needs its own `maxToken` or `dailyToken`, and each chain its own rules.
+    6. To limit who is paid, use `allowedRecipients`. `allowedDestinations` compares the token's contract, so a list of wallets there would block every token transfer.
+    7. On the imported-key path this file is the only limit. If no policy is set on a private-key session, recommend a daily limit before any `trade` or `send`.
 
     ### Trigger Examples
     | User Prompt | Action |
     | --- | --- |
-    | "Cap what this wallet can sign to 0.05 ETH on Base" | `policy set base.maxValue 0.05` |
+    | "Let it spend at most 0.05 ETH and 200 USDC a day on Base" | `policy set base.dailyValue 0.05`, then `policy set base.dailyToken.USDC 200` |
+    | "Only let it pay my other wallet, 0xAbC..." | `policy set base.allowedRecipients 0xAbC...` |
     | "Only let it use Base and Monad" | `policy set allowedChains base,monad` |
     | "What limits are on my wallet?" | `policy show` |
-    | "Remove the cap" | `policy clear base.maxValue` |
+    | "Remove the daily cap" | `policy clear base.dailyValue` |
   </Accordion>
 
   <Accordion title="wallet-info" icon="id-card">
@@ -163,7 +182,7 @@ No separate installation of `fibx` is needed — all skills use `npx fibx@latest
 
     ### Rules
     1. Use `address` when only the receiving address is needed; use `wallets` for full session details.
-    2. Neither command takes `--chain` — the same address is used on every supported chain.
+    2. Do not pass `--chain` — the same address is used on every supported chain.
     3. Always show the full address. Never truncate an address the user may need to copy.
     4. Use `--json` when another skill or automation will consume the output.
 
@@ -213,8 +232,9 @@ No separate installation of `fibx` is needed — all skills use `npx fibx@latest
     ### Rules
     1. This command fetches all supported chains in parallel, so no `--chain` flag is needed.
     2. Use `--json` when the output will be consumed by another skill or automation pipeline.
-    3. Chains with zero holdings may be hidden in the output.
-    4. DeFi positions on Aave V3 are included automatically when present.
+    3. A price of `null` means that nobody has one. Never report it as zero.
+    4. If the output has `incomplete`, say what the total leaves out, and why.
+    5. Chains with zero holdings are hidden, and Aave V3 positions are included when present.
 
     ### Trigger Examples
     | User Prompt | Action |
@@ -227,116 +247,132 @@ No separate installation of `fibx` is needed — all skills use `npx fibx@latest
   <Accordion title="send" icon="paper-plane">
     **Category:** Transaction
 
-    Transfers native tokens or ERC-20 tokens to a destination address. The CLI
-    performs a command-specific preflight and supports `--simulate` for a
-    transfer preview.
+    Transfers native tokens or ERC-20 tokens to a destination address, waits
+    until the transfer is confirmed, and supports `--simulate` for a preview.
 
     ### Allowed Tools
     ```
-    Bash(npx fibx@latest send *)
+    Bash(npx fibx@latest send --simulate *)
     Bash(npx fibx@latest status)
     Bash(npx fibx@latest balance *)
     Bash(npx fibx@latest balance)
     Bash(npx fibx@latest tx-status *)
+    Bash(npx fibx@latest history *)
+    Bash(npx fibx@latest history)
     ```
 
     ### Rules
-    1. Before any send, verify connectivity (`status`) and funds (`balance`).
+    1. Before any send, run `status`, `balance`, and the send with `--simulate` right after the command name. Only that form is pre-approved; the user approves the real one.
     2. If the recipient address was not previously mentioned, ask for explicit confirmation.
     3. If the user specifies a chain, include `--chain <name>`; otherwise default to `base` and say so.
-    4. Use the correct native token symbol for each chain — never use `ETH` on non-Base chains.
-    5. After a successful send, verify the transaction with `tx-status` on the same chain.
+    4. Never repeat a send whose outcome is unknown: exit code 3, or a run that was cut off. Look it up with `tx-status`, or find it with `history`.
+    5. Exit code 0 means that the transfer is confirmed.
+    6. `POLICY_BLOCKED` is the user's own limit. Report it; do not clear the rule or work around it.
 
     ### Trigger Examples
     | User Prompt | Action |
     | --- | --- |
-    | "Send 10 USDC to 0x123..." | `send 10 0x123... USDC` |
-    | "Send 0.05 MON to 0xdef... on Monad" | `send 0.05 0xdef... MON --chain monad` |
+    | "Send 10 USDC to 0x123..." | `send --simulate 10 0x123... USDC`, then `send 10 0x123... USDC` |
+    | "Send 0.05 MON to 0xdef... on Monad" | `send --simulate 0.05 0xdef... MON --chain monad`, then the same without `--simulate` |
   </Accordion>
 
   <Accordion title="trade" icon="arrows-rotate">
     **Category:** Transaction
 
     Swaps tokens via Fibrous aggregation. Finds a route, handles approvals,
-    estimates the main swap path, and executes.
+    and waits until the swap is confirmed. Also shows and revokes token
+    approvals.
 
     ### Allowed Tools
     ```
-    Bash(npx fibx@latest trade *)
+    Bash(npx fibx@latest trade --simulate *)
+    Bash(npx fibx@latest revoke --simulate *)
+    Bash(npx fibx@latest approvals *)
+    Bash(npx fibx@latest approvals)
     Bash(npx fibx@latest quote *)
     Bash(npx fibx@latest status)
     Bash(npx fibx@latest balance *)
     Bash(npx fibx@latest balance)
     Bash(npx fibx@latest tx-status *)
+    Bash(npx fibx@latest history *)
+    Bash(npx fibx@latest history)
     ```
 
     ### Rules
-    1. Before any trade, verify connectivity and source token balance.
-    2. If the user specifies a chain, include `--chain <name>`; otherwise default to `base` and say so.
-    3. Default slippage is 0.5%. To change it, ask the user for confirmation.
-    4. Never use `--approve-max` unless the user explicitly requests it.
-    5. After a successful trade, verify the transaction with `tx-status` on the same chain.
+    1. Before any trade, run `status`, `balance`, `quote`, and the trade with `--simulate` right after the command name. Only that form is pre-approved; the user approves the real one.
+    2. Pass the quote's minimum as `--min-received`, so the swap cannot give less than the user saw.
+    3. If the user specifies a chain, include `--chain <name>`; otherwise default to `base` and say so.
+    4. Never raise `--slippage` or `--max-price-impact`, or use `--approve-max`, unless the user says so.
+    5. Never repeat a trade whose outcome is unknown: exit code 3, or a run that was cut off. Look it up with `tx-status`, or find it with `history`.
+    6. Exit code 0 means that the swap is confirmed.
+    7. `POLICY_BLOCKED` is the user's own limit. Report it; do not clear the rule or work around it.
 
     <Note>
-      `trade --simulate` does not broadcast an approval or swap. When an ERC-20
-      approval is required, it returns `requiresApproval: true` without a gas
-      estimate.
+      `trade --simulate` sends nothing. On Monad, when an ERC-20 approval comes
+      first, it returns `simulated: "approval only"` without gas or fee: the
+      balance, the price and the policy were checked, the swap was not run.
     </Note>
 
     <Warning>
-      A live routed ERC-20 trade can leave an approval on-chain if the later
-      swap estimate or submission fails. Treat the approval and swap as
-      separate transactions.
+      An approval and the swap after it are separate transactions. If the swap
+      fails, the approval stays on-chain and the error names it: tell the user, and
+      offer `revoke`.
     </Warning>
 
     ### Trigger Examples
     | User Prompt | Action |
     | --- | --- |
-    | "Swap 0.1 ETH for USDC" | `trade 0.1 ETH USDC` |
-    | "Buy USDC with 1 MON on Monad" | `trade 1 MON USDC --chain monad` |
+    | "Swap 0.1 ETH for USDC" | `quote 0.1 ETH USDC`, then `trade` with its minimum |
+    | "Buy USDC with 1 MON on Monad" | `quote 1 MON USDC --chain monad`, then `trade` with its minimum |
+    | "Revoke my USDC approval" | `approvals`, then `revoke USDC` |
   </Accordion>
 
   <Accordion title="aave" icon="building-columns">
     **Category:** DeFi
 
-    Manages Aave V3 lending positions on **Base only** — status, markets, supply, borrow, repay, withdraw, and health factor monitoring. ETH supply and repay can auto-wrap to WETH, while ETH withdraw can auto-unwrap to ETH. Borrowing the ETH market returns WETH.
+    Manages Aave V3 lending positions on **Base only** — status, markets, supply, borrow, repay, withdraw, and health factor monitoring.
 
     `aave markets` is a public query. `aave status` and all transactional actions
-    require an active session. An action with `--simulate` returns request
-    metadata without on-chain validation or a gas estimate.
+    require an active session. With `--simulate`, an action runs every step on the
+    current block without sending, and shows the health factor before and after.
 
     ### Allowed Tools
     ```
-    Bash(npx fibx@latest aave *)
+    Bash(npx fibx@latest aave status)
+    Bash(npx fibx@latest aave status --json)
+    Bash(npx fibx@latest aave markets)
+    Bash(npx fibx@latest aave markets --json)
+    Bash(npx fibx@latest aave --simulate *)
     Bash(npx fibx@latest status)
     Bash(npx fibx@latest balance *)
     Bash(npx fibx@latest balance)
+    Bash(npx fibx@latest tx-status *)
+    Bash(npx fibx@latest history *)
+    Bash(npx fibx@latest history)
     ```
 
     ### Rules
     1. This skill only works on Base. Refuse Aave operations on other chains.
-    2. Before any action, check balance for sufficient ETH for gas.
-    3. Before borrowing, check `aave status` for the Health Factor:
+    2. Before any action, run `balance` and `aave status`, then the action with `--simulate` right after `aave`. Only that form is pre-approved; the user approves the real one.
+    3. Show the user the health factor the preview ends with:
        - Health Factor < 1.5 → Warn the user about liquidation risk
-       - Health Factor < 1.1 → Do not proceed without explicit double-confirmation
+       - Health Factor < 1.1 → FibX refuses with `HEALTH_FACTOR`. Never pass `--accept-risk` unless the user says so after hearing that
     4. `max` is supported only for `repay` and `withdraw`. Use it when fully repaying debt or withdrawing a supplied position to avoid dust residuals.
-    5. Use `ETH` for ETH-market supply, repay, and withdraw so the CLI can apply
-       the documented wrap/unwrap behavior. Borrowing that market returns WETH.
-    6. If a `Rate limit / 429` error occurs, use the `config` skill to set a custom RPC.
+    5. Never repeat an action whose outcome is unknown: exit code 3, or a run that was cut off. Look it up with `tx-status`, or find it with `history`.
+    6. `POLICY_BLOCKED` is the user's own limit. Report it; do not clear the rule or work around it.
 
-    ### ETH ↔ WETH Auto-Wrap Reference
+    ### ETH and WETH Reference
     | Action | ETH Behavior |
     | --- | --- |
-    | `supply 1 ETH` | Auto-wraps ETH → WETH before supplying |
+    | `supply 1 ETH` | Uses the WETH held first and wraps the rest |
     | `borrow 1 ETH` | Borrows WETH; no automatic unwrap |
-    | `repay max ETH` | Auto-wraps ETH → WETH before repaying |
-    | `withdraw max ETH` | Withdraws WETH and auto-unwraps → ETH |
+    | `repay max ETH` | Uses the WETH held first and wraps the rest |
+    | `withdraw max ETH` | Withdraws WETH and unwraps it to ETH |
 
     <Warning>
-      Live wrap, approval, Aave, and unwrap steps are separate transactions, so
-      an earlier step remains on-chain if a later one fails. `aave withdraw max
-      ETH` unwraps the wallet's entire post-withdraw WETH balance, including
-      WETH held before the command.
+      Wrap, approval, Aave, and unwrap steps are separate transactions, so an
+      earlier step remains on-chain if a later one fails. The error lists the
+      steps that went through; the agent must not repeat those.
     </Warning>
 
     ### Trigger Examples
@@ -354,23 +390,29 @@ No separate installation of `fibx` is needed — all skills use `npx fibx@latest
   <Accordion title="config" icon="gear">
     **Category:** Utility
 
-    View and modify fibx CLI configuration — primarily used to set custom RPC URLs when hitting rate limits on public endpoints. Configuration is stored locally and persists across sessions.
+    Diagnoses the fibx CLI with `doctor`, and views or changes its RPC endpoints. Use it when a command fails because a service does not answer, or when the user wants an endpoint of their own.
 
     ### Allowed Tools
     ```
-    Bash(npx fibx@latest config *)
+    Bash(npx fibx@latest doctor)
+    Bash(npx fibx@latest doctor --json)
+    Bash(npx fibx@latest config list)
+    Bash(npx fibx@latest config get-rpc *)
     ```
 
     ### Rules
-    1. If any command fails with a "Rate limit exceeded" or "429" error, use this skill to set a custom RPC for the affected chain.
-    2. Settings use the OS-specific FibX config directory and persist across
-       sessions (for example, `~/.config/fibx-nodejs/config.json` on Linux and
-       `~/Library/Preferences/fibx-nodejs/config.json` on macOS).
-    3. The CLI validates URL format but not connectivity — ensure the RPC URL is valid before setting.
+    1. If something fails, run `doctor` first. It checks the version, files, session, policy, every RPC endpoint and Fibrous.
+    2. FibX already moves between several public endpoints per chain. On a rate limit, wait and retry once, then offer to set an endpoint.
+    3. The endpoint is the user's choice: balances, fees and receipts are whatever it reports. Never pick a URL; set only one the user gives you.
+    4. An RPC URL often holds an API key. Do not repeat it in full.
+    5. Settings persist across sessions and take effect at once, for a running MCP server too.
 
     ### Commands
     ```bash
-    # Set a custom RPC for a chain
+    # Check everything
+    npx fibx@latest doctor
+
+    # Use your own RPC for a chain (HTTPS)
     npx fibx@latest config set-rpc <chain> <url>
 
     # View the current RPC for a chain
@@ -387,8 +429,8 @@ No separate installation of `fibx` is needed — all skills use `npx fibx@latest
     ### Trigger Examples
     | User Prompt | Action |
     | --- | --- |
-    | "I'm getting rate limit errors" | `config set-rpc <chain> <url>` |
-    | "I'm getting rate limited on Base" | `config set-rpc base https://mainnet.base.org` |
+    | "fibx is not working" | `doctor` |
+    | "I'm getting rate limited on Base" | `doctor`, then `config set-rpc base <url>` with a URL the user gives |
     | "Reset all RPCs to default" | `config reset-rpc` |
     | "Check my current configuration" | `config list` |
   </Accordion>
@@ -396,22 +438,27 @@ No separate installation of `fibx` is needed — all skills use `npx fibx@latest
   <Accordion title="tx-status" icon="magnifying-glass">
     **Category:** Utility
 
-    Checks the on-chain status of a transaction and returns the block explorer link. No authentication is required — this is a public chain query.
+    Looks up the outcome of a transaction with its block explorer link, and lists what FibX signed on this machine. No authentication is required.
 
     ### Allowed Tools
     ```
     Bash(npx fibx@latest tx-status *)
+    Bash(npx fibx@latest history *)
+    Bash(npx fibx@latest history)
     ```
 
     ### Rules
     1. Use the same `--chain` flag that was used for the original transaction.
-    2. Use this skill after every `send` or `trade` to verify success.
+    2. After exit code 3 or a run that was cut off, never repeat the transaction until its outcome is known.
+    3. Without a hash, run `history`. It lists signatures, not outcomes: look each hash up.
+    4. Read `status`: a reverted or pending transaction also exits with 0.
 
     ### Trigger Examples
     | User Prompt | Action |
     | --- | --- |
     | "Did my transaction go through?" | `tx-status <hash>` |
     | "Check tx 0xabc...def on Monad" | `tx-status 0xabc...def --chain monad` |
+    | "What has the agent signed?" | `history` |
   </Accordion>
 </AccordionGroup>
 
@@ -427,57 +474,58 @@ A typical multi-step interaction between a user and an AI agent using fibx-skill
       <Step title="User: 'Connect my own wallet'">
         Agent triggers **authenticate-wallet**:
         ```bash
-        npx fibx@latest auth connect
+        npx fibx@latest auth connect --json
         npx fibx@latest status
         ```
-        The user scans the QR with their wallet app and approves the pairing. Session is now active; every transaction from here is approved on the phone.
+        The agent shows the pairing link, and the user opens it in their wallet app and approves. From then on, every transaction is approved on the phone.
       </Step>
       <Step title="User: 'Swap 0.05 ETH to USDC'">
-        Agent triggers **balance** then **trade**:
+        Agent triggers **trade**, which checks the funds and the price, and previews the swap:
         ```bash
         npx fibx@latest balance
-        npx fibx@latest trade 0.05 ETH USDC
+        npx fibx@latest quote 0.05 ETH USDC
+        npx fibx@latest trade --simulate 0.05 ETH USDC --min-received 75.66
         ```
-        Agent says: _"Approve the swap in your wallet."_ The command waits until the user does.
+        Agent says: _"You get about 76.04 USDC, and at least 75.66. The network fee is under a cent. Shall I swap?"_
       </Step>
-      <Step title="Agent verifies automatically">
-        Agent triggers **tx-status**:
+      <Step title="User: 'Yes'">
         ```bash
-        npx fibx@latest tx-status 0x7a3f...c21b
+        npx fibx@latest trade 0.05 ETH USDC --min-received 75.66
         ```
-        Agent responds: _"Swap completed. 0.05 ETH → 47.23 USDC. [View on BaseScan](https://basescan.org/tx/0x7a3f...c21b)"_
+        Agent says: _"Approve the swap in your wallet."_ The command waits until the user does, and then until the swap is confirmed.
+
+        Agent responds: _"Swap completed. 0.05 ETH → 76.04 USDC. [View on BaseScan](https://basescan.org/tx/0x7a3f...c21b)"_
       </Step>
     </Steps>
   </Tab>
   <Tab title="With Private Key">
     <Steps>
       <Step title="User: 'Import my private key'">
-        Agent triggers **authenticate-wallet**:
+        Agent triggers **authenticate-wallet**, warns the user, and asks them to run this in their own terminal:
         ```bash
         npx fibx@latest auth import
+        ```
+        The user pastes their private key in the interactive prompt. The agent never sees it, and confirms the session:
+        ```bash
         npx fibx@latest status
         ```
-        The user pastes their private key in the interactive prompt. Session is now active.
       </Step>
-      <Step title="Agent: 'Nothing limits this wallet yet — cap it at 0.05 ETH?'">
+      <Step title="Agent: 'Nothing limits this wallet yet — cap it at 0.05 ETH and 200 USDC a day?'">
         Agent triggers **policy** after the user agrees:
         ```bash
-        npx fibx@latest policy set base.maxValue 0.05
+        npx fibx@latest policy set base.dailyValue 0.05
+        npx fibx@latest policy set base.dailyToken.USDC 200
         ```
       </Step>
       <Step title="User: 'Swap 0.05 ETH to USDC'">
-        Agent triggers **balance** then **trade**:
+        Agent triggers **trade**, previews the swap, and runs it once the user has agreed to the price:
         ```bash
         npx fibx@latest balance
-        npx fibx@latest trade 0.05 ETH USDC
+        npx fibx@latest quote 0.05 ETH USDC
+        npx fibx@latest trade --simulate 0.05 ETH USDC --min-received 75.66
+        npx fibx@latest trade 0.05 ETH USDC --min-received 75.66
         ```
-      </Step>
-      <Step title="Agent verifies automatically">
-        Agent triggers **tx-status**:
-        ```bash
-        npx fibx@latest tx-status 0x7a3f...c21b
-        ```
-        Agent responds: _"Swap completed. 0.05 ETH → 47.23 USDC. [View on BaseScan](https://basescan.org/tx/0x7a3f...c21b)"_
+        Agent responds: _"Swap completed. 0.05 ETH → 76.04 USDC. [View on BaseScan](https://basescan.org/tx/0x7a3f...c21b)"_
       </Step>
     </Steps>
   </Tab>
@@ -498,19 +546,22 @@ A typical multi-step interaction between a user and an AI agent using fibx-skill
         ```
       </Step>
       <Step title="User: 'Swap 0.05 ETH to USDC'">
-        Agent triggers **balance** then **trade**:
+        Agent triggers **trade**, previews the swap, and runs it once the user has agreed to the price:
         ```bash
         npx fibx@latest balance
-        npx fibx@latest trade 0.05 ETH USDC
+        npx fibx@latest quote 0.05 ETH USDC
+        npx fibx@latest trade --simulate 0.05 ETH USDC --min-received 75.66
+        npx fibx@latest trade 0.05 ETH USDC --min-received 75.66
         ```
-      </Step>
-      <Step title="Agent verifies automatically">
-        Agent triggers **tx-status**:
-        ```bash
-        npx fibx@latest tx-status 0x7a3f...c21b
-        ```
-        Agent responds: _"Swap completed. 0.05 ETH → 47.23 USDC. [View on BaseScan](https://basescan.org/tx/0x7a3f...c21b)"_
+        Agent responds: _"Swap completed. 0.05 ETH → 76.04 USDC. [View on BaseScan](https://basescan.org/tx/0x7a3f...c21b)"_
       </Step>
     </Steps>
   </Tab>
 </Tabs>
+
+If a command ends with exit code 3, the swap may still land. The agent then looks
+it up with **tx-status** instead of trying again:
+
+```bash
+npx fibx@latest tx-status 0x7a3f...c21b
+```

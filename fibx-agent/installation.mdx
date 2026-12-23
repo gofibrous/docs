@@ -1,16 +1,15 @@
 ---
 title: "Installation and Setup"
-description: "Requirements, installation, and the three ways to authenticate the fibx CLI."
+description: "Requirements, installation, updates, and the three ways to authenticate the fibx CLI."
 ---
 
 ## Requirements
 
-- **Node.js** v18 or higher
+- **Node.js** 20.17+, 22.13+ or 24+
 - **npm** (included with Node.js)
-- A running [fibx-server](https://github.com/Fibrous-Finance/fibx-server) instance only if you use Privy-managed wallet operations
 
 <Note>
-  No global installation is needed. All commands use `npx fibx@latest`, which always fetches the latest version (currently **v0.10.0**).
+  No global installation is needed. All commands use `npx fibx@latest`, which always runs the latest release.
 </Note>
 
 ## Installation Options
@@ -27,6 +26,30 @@ Or install it globally:
 npm install -g fibx
 ```
 
+## Updating
+
+`npx fibx@latest` needs no update. A global installation and a running MCP
+server do:
+
+1. Update a global installation. Plain `npx fibx`, which the
+   [MCP configurations](/fibx-agent/mcp-configuration) use, runs that one if it
+   is there.
+
+   ```bash
+   npm install -g fibx@latest
+   ```
+
+2. Restart every MCP client that uses FibX. A server keeps running the version
+   it started with.
+
+<Warning>
+  Do not leave version 0.10.2 or older running beside a newer one. It cannot read
+  a policy that has rules it does not know: it then signs nothing, but still lets
+  an agent delete that policy. What it sends is missing from `fibx history` and
+  from the daily limits, and it can take the nonce of a transaction that the
+  newer version is sending.
+</Warning>
+
 ## Installing Agent Skills
 
 To add fibx skills to your AI agent, use the Vercel Skills CLI:
@@ -40,29 +63,35 @@ This installs the pre-built skill definitions from the [fibx-skills repository](
 ## Verify Your Environment
 
 ```bash
-node --version   # Must be v18.0.0 or higher
+node --version   # 20.17+, 22.13+ or 24+
 npm --version
+npx fibx@latest doctor
 ```
+
+`doctor` checks the version, the files, the session, the policy, every RPC
+endpoint and the Fibrous API, and exits with 1 when something is broken. Its
+output names no address and no key, so you can paste it into an issue.
 
 ## Try It Without a Wallet
 
-Before setting anything up, you can check live prices — `quote` needs no session,
-wallet, or keys:
+Before setting anything up, you can check live prices and list the tokens a
+chain supports — neither needs a session, wallet, or keys:
 
 ```bash
 npx fibx@latest quote 0.01 ETH USDC
 npx fibx@latest quote 1 MON USDC --chain monad
+npx fibx@latest tokens usd --chain monad
 ```
 
 ## Authentication
 
-Commands that inspect or act on a wallet — including `address`, `wallets`,
-`balance`, `portfolio`, `send`, `trade`, `aave status`, and Aave actions — need
-an active session. Public or local commands such as `quote`, `status`,
-`tx-status`, `config`, `policy`, and `aave markets` can run without one. Three
-signing paths are available, and they are peers — `auth setup` presents the
-choice with the trade-offs explained. The full comparison is on
-[Signing Paths and the Local Policy](/fibx-agent/signing).
+Commands that read or act on a wallet — `address`, `wallets`, `balance`,
+`portfolio`, `send`, `trade`, `approvals`, `revoke`, `aave status`, and Aave
+actions — need an active session. Public or local commands such as `quote`,
+`tokens`, `status`, `tx-status`, `history`, `config`, `policy`, `doctor`, and
+`aave markets` run without one. Three signing paths are available, and they are
+peers — `auth setup` presents the choice with the trade-offs explained. The full
+comparison is on [Signing Paths and the Local Policy](/fibx-agent/signing).
 
 ```bash
 npx fibx@latest auth setup
@@ -73,6 +102,7 @@ npx fibx@latest auth setup
 Keep your keys in the wallet you already use. The CLI shows a QR code and a
 `wc:` URI; scan it with your wallet app and approve the pairing. Every later
 transaction is approved on your phone, so this path does not run unattended.
+The chains you want to trade on have to be in the wallet when you pair.
 
 ```bash
 # Shows a QR code and waits for the wallet to approve
@@ -89,15 +119,17 @@ you, this is the most direct path. The key is encrypted at rest with
 AES-256-GCM and used to sign locally. This mode does not require `fibx-server`.
 
 <Warning>
-  With an imported key, the local signing policy is the **only** thing
-  bounding what this wallet signs. Set one (`fibx policy set base.maxValue
-  0.05`) before the first transaction, and only use this path on a trusted
-  device.
+  With an imported key, the local signing policy is the **only** limit you can
+  set. Set one (`fibx policy set base.dailyValue 0.05`) before the first
+  transaction, and only use this path on a trusted device.
 </Warning>
 
 ```bash
 # Interactive prompt — paste your private key when asked
 npx fibx@latest auth import
+
+# Or read it from a file, in a script
+npx fibx@latest auth import --stdin < key.txt
 
 # Confirm the session is active
 npx fibx@latest status
@@ -107,9 +139,10 @@ npx fibx@latest status
 
 If you do not have a private key or prefer a managed wallet, authenticate via
 email OTP. This creates a server-managed wallet through
-[Privy](https://privy.io). Signing is requested through `fibx-server`, and the
-private key itself is not returned to the CLI. This mode requires `fibx-server`
-to be running and reachable.
+[Privy](https://privy.io). Signing is requested through a hosted `fibx-server`,
+and the private key itself is not returned to the CLI. You only need to run
+[fibx-server](https://github.com/Fibrous-Finance/fibx-server) yourself if you
+want your own; point `FIBX_API_URL` at it. A session lasts 7 days.
 
 ```bash
 # Step 1: Request an OTP code
@@ -135,40 +168,47 @@ npx fibx@latest address
 npx fibx@latest auth logout
 ```
 
+Logging out, or signing in another way, deletes an imported key. FibX asks
+before it does that.
+
 ## Set a Signing Policy
 
 A file you own, checked before every signature on all three paths. On the
-imported-key path it is the only limit there is.
+imported-key path it is the only limit you can set.
 
 ```bash
-# Cap the native value of one transaction on Base
-npx fibx@latest policy set base.maxValue 0.05
+# At most 0.05 ETH and 200 USDC in 24 hours on Base
+npx fibx@latest policy set base.dailyValue 0.05
+npx fibx@latest policy set base.dailyToken.USDC 200
 
-# Only allow Base and Monad
+# Only sign on Base and Monad
 npx fibx@latest policy set allowedChains base,monad
 
-# See what is set
+# See what is set, and what is used of the daily limits
 npx fibx@latest policy show
 ```
 
-`maxValue` bounds the native value only — an ERC-20 transfer reaches the
-policy with `value: 0`. Use `<chain>.allowedDestinations` to bound where
-tokens may go. Details on [Signing Paths and the Local Policy](/fibx-agent/signing).
+`dailyValue` and `maxValue` see the native coin only, so give each token you hold
+a limit of its own. To decide who may be paid, use
+`<chain>.allowedRecipients`. All rules are on
+[Signing Paths and the Local Policy](/fibx-agent/signing#the-local-signing-policy).
 
 ## Common Command Options
 
-These flags are available where shown in the command reference:
+`--chain`, `--json` and `--no-color` work on every command, before or after its
+name:
 
-| Flag                | Description                                     | Default |
-| ------------------- | ----------------------------------------------- | ------- |
-| `-c, --chain`       | Target chain: `base`, `hyperevm`, `monad`       | `base`  |
-| `--json`            | Output results as JSON (useful for scripting)   | `false` |
-| `--simulate`        | Command-specific preview; behavior varies by command (see below) | `false` |
+| Flag                 | Description                                                                             | Default |
+| -------------------- | --------------------------------------------------------------------------------------- | ------- |
+| `-c, --chain <name>` | Target chain: `base`, `hyperevm`, `monad`                                               | `base`  |
+| `--json`             | Print the result as one JSON document (useful for scripting)                            | off     |
+| `--no-color`         | Print without colors                                                                    | off     |
+| `--simulate`         | Check and price a `trade`, `send`, `revoke` or Aave action without sending it (see below) | off     |
 
 ### Chain Selection
 
-Commands that accept `--chain` default to **Base** unless their reference says
-otherwise.
+Commands default to **Base**. `portfolio` and `history` cover every chain, and
+Aave is on Base only.
 
 ```bash
 # Explicit chain selection
@@ -189,25 +229,32 @@ After authenticating, run through a complete workflow to verify everything is wo
     npx fibx@latest balance
     ```
   </Step>
-  <Step title="Execute a swap">
+  <Step title="Preview a swap">
+    ```bash
+    npx fibx@latest trade 0.001 ETH USDC --simulate
+    ```
+    The CLI finds a route via Fibrous, checks your balance, the price and the signing policy, runs the swap on the current block, and shows the network fee. Nothing is sent.
+  </Step>
+  <Step title="Execute it">
     ```bash
     npx fibx@latest trade 0.001 ETH USDC
     ```
-    The CLI checks the signing policy, finds a route via Fibrous, handles any required token approval, estimates the swap where supported, and submits it. Over WalletConnect, approve it on your phone.
+    The same checks run again, then the CLI sends any required token approval and the swap. Over WalletConnect, approve each on your phone. The transaction hash is printed as soon as the swap is sent, and the result once it is confirmed.
   </Step>
-  <Step title="Verify the transaction">
+  <Step title="Look up an unclear outcome">
     ```bash
     npx fibx@latest tx-status <transaction-hash>
     ```
-    This returns the on-chain status, gas used, and a block explorer link.
+    Only needed if the command ended with exit code 3 or was cut off: the swap may still land, so do not run it again before you know. Without the hash, `npx fibx@latest history` lists what was signed.
   </Step>
 </Steps>
 
 ## Preview Behavior
 
-`send --simulate`, `trade --simulate`, and Aave actions with `--simulate` return
-a no-broadcast preview. Review the result and the command-specific limitations
-before submitting the live operation.
+`trade`, `send`, `revoke` and Aave actions take `--simulate`. FibX then checks the
+balance, the price and the signing policy, runs the transactions on the current
+block, and shows the gas and the network fee, without signing or sending
+anything.
 
 ```bash
 npx fibx@latest send 0.1 0xRecipient --simulate
@@ -215,10 +262,11 @@ npx fibx@latest trade 0.1 ETH USDC --simulate
 npx fibx@latest aave supply 1 ETH --simulate
 ```
 
+Replace `0xRecipient` with a full address.
+
 <Note>
-  Preview output varies by path. If an ERC-20 trade needs approval,
-  `trade --simulate` reports `requiresApproval: true` without submitting the
-  approval or returning a gas estimate. An Aave preview returns the normalized
-  request only; it does not perform on-chain validation or estimate gas. Preview
-  success does not guarantee that later execution will succeed.
+  An approval and the swap after it are run together. The public Monad endpoints
+  cannot do that: there the preview has `simulated: "approval only"` and no gas or
+  fee, because the swap itself was not run. A preview that passes does not
+  guarantee that the transaction will succeed later: prices and balances can move.
 </Note>

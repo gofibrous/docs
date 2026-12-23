@@ -3,9 +3,9 @@ title: "What is FibX?"
 description: "A command-line tool, MCP server and agent skill framework for executing DeFi operations across multiple chains, powered by Fibrous aggregation."
 ---
 
-FibX is a DeFi execution layer for developers and AI agents — token swaps, transfers, balance checks, cross-chain portfolio inspection, and Aave V3 position management — across **Base, HyperEVM, and Monad**. One published package serves three surfaces: `fibx <command>` for people, `fibx mcp-start` for agents, and, in hosts that render [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps) UI, **the FibX app** inside the chat.
+FibX is a DeFi execution layer for developers and AI agents — token swaps, transfers, balances and a cross-chain portfolio on **Base, HyperEVM, and Monad**, and Aave V3 positions on Base. One published package serves three surfaces: `fibx <command>` for people, `fibx mcp-start` for agents, and, in hosts that render [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) UI, **the FibX app** inside the chat.
 
-It combines [Fibrous](https://fibrous.finance) aggregation for optimal swap routing with a choice of how transactions are signed: your own wallet over WalletConnect, a server-managed wallet via [Privy](https://privy.io), or a private key imported onto the machine — every path bounded by a [signing policy](/fibx-agent/signing) that lives in a file you own.
+It combines [Fibrous](https://fibrous.finance) aggregation for swap routing with a choice of how transactions are signed: your own wallet over WalletConnect, a server-managed wallet via [Privy](https://privy.io), or a private key imported onto the machine. On every path, a [signing policy](/fibx-agent/signing) in a file you own can limit what FibX signs.
 
 ## Core Capabilities
 
@@ -14,39 +14,45 @@ It combines [Fibrous](https://fibrous.finance) aggregation for optimal swap rout
     In Claude Desktop and other hosts that render MCP Apps UI, one tool opens the whole app in the chat — wallet, balances, signing policy, and a swap form with the Fibrous route. The model opens it; you press Simulate and Swap.
   </Card>
   <Card title="Portfolio View" icon="chart-pie">
-    Consolidated cross-chain portfolio view with USD valuations, token balances, Aave collateral and debt, and total net worth across all supported chains.
+    Token balances on every supported chain, valued in USD, with Aave supplies, debt and health factor, and the total net worth. If something could not be read or has no price, the result says what the total leaves out.
   </Card>
   <Card title="Token Swaps" icon="arrows-rotate">
     Optimal routing via Fibrous aggregation with configurable slippage
-    (default: 0.5%). Supports the tokens and integrated DEX liquidity available
-    through Fibrous on each chain.
+    (default: 0.5%). A swap that would lose more than 15% of its value to thin
+    liquidity is refused unless you accept the loss.
   </Card>
   <Card title="Transfers" icon="paper-plane">
-    Send native tokens (ETH, HYPE, MON) or ERC-20 tokens to an address, with command-specific preflight and preview support.
+    Send native tokens (ETH, HYPE, MON) or ERC-20 tokens to an address. Every transfer is simulated before it is signed.
   </Card>
   <Card title="Aave V3" icon="building-columns">
-    Supply, borrow, repay, withdraw, and browse active markets on Base. ETH supply and repay can auto-wrap, ETH withdraw can auto-unwrap, and borrowing the ETH market returns WETH.
+    Supply, borrow, repay, withdraw, and browse markets on Base. All steps of an action are checked before the first one is signed, and a borrow or withdrawal that would leave the health factor under 1.1 is refused unless you accept the risk.
+  </Card>
+  <Card title="Signing Policy" icon="shield-halved">
+    Limits on the native coin, on single tokens and on network fees, per transaction and per 24 hours, and a list of who may be paid. An agent connected over MCP can tighten them, and only you can loosen them.
+  </Card>
+  <Card title="History and Approvals" icon="clock-rotate-left">
+    See every transaction FibX signed on this machine, from the CLI and from agents, and what Fibrous and Aave may still take from the wallet. Take an approval back with one command.
   </Card>
   <Card title="Agent Skills" icon="robot">
-    Eleven pre-built skills that allow AI agents to check prices, authenticate, set a signing policy, inspect balances and portfolios, trade, send, manage Aave positions, verify transactions, and configure RPC endpoints — all through natural language.
+    Eleven pre-built skills that allow AI agents to check prices, authenticate, set a signing policy, inspect balances and portfolios, trade, send, manage Aave positions, look up transactions, and diagnose problems — all through natural language.
   </Card>
 </CardGroup>
 
 ## How It Works
 
-FibX runs as a CLI tool (`npx fibx@latest`) or as a stdio MCP server (`npx fibx mcp-start`). Both talk to the Fibrous aggregation stack and to the chain RPCs directly. Where a transaction is signed depends on the signing path: on the user's phone over WalletConnect, at Privy through `fibx-server`, or locally with an imported key. In every case the local signing policy is checked before a signature is requested. Transaction paths use command-specific estimates or contract simulations where implemented, but those checks do not guarantee that an on-chain operation will succeed.
+FibX runs as a CLI tool (`npx fibx@latest`) or as a stdio MCP server (`npx fibx mcp-start`). Both get prices and routes from the Fibrous API and talk to the chain RPCs directly. FibX builds every transaction itself, compares a route with what you asked for, runs the transaction on the current block, and checks it against the local signing policy. Only then does it ask for a signature: on your phone over WalletConnect, at Privy through `fibx-server`, or on this machine with an imported key. A transaction that passes these checks can still revert if prices or balances move before it lands.
 
 ```mermaid
 flowchart LR
     A[User, AI agent, or the FibX app] --> B[fibx CLI / MCP server]
+    F[Fibrous Aggregation API] -- route --> B
     B --> P{Local signing policy}
     P --> W[Your wallet over WalletConnect]
     P --> S[fibx-server → Privy Server Wallets]
     P --> K[Imported key, encrypted locally]
-    W --> F[Fibrous Aggregation API]
-    S --> F
-    K --> F
-    F --> G[Blockchain]
+    W --> G[Blockchain]
+    S --> G
+    K --> G
 ```
 
 ## Supported Chains
@@ -57,41 +63,40 @@ flowchart LR
 | HyperEVM | HYPE         | `--chain hyperevm` | No      |
 | Monad    | MON          | `--chain monad`    | No      |
 
-<Note>
-  Citrea was delisted by Fibrous on 2026-08-10 and withdrawn from FibX in
-  v0.10.0. `--chain citrea` is refused.
-</Note>
-
 ## Security Model
 
-FibX moves real funds. Treat client confirmation, preview output, the signing
+FibX moves real funds. Treat client confirmation, simulations, the signing
 policies, and backend credentials as separate controls; none replaces reviewing
 the final transaction request.
 
 <CardGroup cols={2}>
   <Card title="Local Signing Policy" icon="shield-halved">
-    A JSON file on the user's machine — a native-value cap per chain, an allowed-chain list, an allowed-destination list, and an expiry — evaluated before every signature on all three signing paths. It bounds the native `value` of a transaction, not ERC-20 amounts encoded in calldata; `allowedDestinations` is what bounds where tokens may go. A refusal comes back as `POLICY_BLOCKED` with the rule named. See [Signing paths and the local policy](/fibx-agent/signing).
+    A JSON file on your machine, checked before every signature on all three signing paths. It can cap the native coin and each token, per transaction and per 24 hours, and limit recipients, chains, slippage and network fees. A refusal comes back as `POLICY_BLOCKED` with the rule named. Until you set a policy, only a few built-in limits apply. See [Signing paths and the local policy](/fibx-agent/signing).
   </Card>
   <Card title="Privy Policy Scope" icon="server">
-    On the Privy path, new wallets are attached to a default-deny policy whose rules allowlist configured chain IDs and cap the native `value` field, evaluated by Privy at signing time on top of the local policy. Message and typed-data requests also rely on `fibx-server` validation. A custom `WALLET_POLICY_ID` is checked for existence, not compared with the default rule set.
+    On the Privy path, the hosted `fibx-server` attaches a second policy to the wallet, which Privy checks when it signs: at most 0.5 ETH, 25 HYPE or 500 MON in one transaction, and no other chain. It sees the native coin only, not token amounts. A wallet that does not have this policy yet gets it the next time you sign in.
   </Card>
-  <Card title="Client Confirmation Hints" icon="hand">
-    Transactional MCP tools carry the `destructiveHint` annotation. MCP clients may use this metadata to request confirmation, depending on the client and its configuration. The FibX app executes nothing on its own: Simulate and Swap are buttons the user presses.
+  <Card title="Client Confirmation" icon="hand">
+    Every MCP tool that changes something carries the `destructiveHint` annotation, which clients may use to ask you first. When a model wants to loosen the policy, choose an RPC endpoint or delete an imported key, the client's own dialog puts it to you; without such a dialog it is refused. The FibX app executes nothing on its own: Simulate and Swap are buttons you press.
   </Card>
   <Card title="Signing Modes" icon="key">
-    Over WalletConnect the wallet app approves every transaction and nothing is signed on this machine. In Privy mode, signing returns a signed payload to the CLI; the raw key is not returned, and `fibx-server` with the Privy app secret remains the trust boundary. In private-key mode, FibX encrypts the imported key at rest with AES-256-GCM and signs locally — there the local policy is the only bound.
+    Over WalletConnect the wallet app approves every transaction and nothing is signed on this machine. In Privy mode, FibX receives a signed transaction and checks that it is the one it asked for; the raw key is not returned, and `fibx-server` with the Privy app secret remains the trust boundary. In private-key mode, FibX encrypts the imported key at rest with AES-256-GCM and signs locally — there the local policy is the only limit you can set.
   </Card>
-  <Card title="Preview Limitations" icon="flask">
-    `--simulate` and `simulate=true` provide no-broadcast previews for supported write paths, but the returned checks are command-specific. Gas estimates are included only where they can be calculated safely, and an Aave action preview does not perform on-chain validation. A preview does not guarantee that later execution will succeed.
+  <Card title="Simulation" icon="flask">
+    `--simulate` and `simulate: true` check the balance, the price and the policy, run the transaction on the current block, and show the network fee, without sending anything. A swap on Monad that needs an approval first cannot be run as a whole on the public endpoints; its result says `approval only`.
+  </Card>
+  <Card title="Unknown Outcomes" icon="circle-question">
+    When FibX cannot learn what became of a transaction, it says so, with the hash if there is one: exit code 3 in the CLI, `TX_UNCONFIRMED` over MCP. The transaction may still land. Look it up, and do not repeat it.
   </Card>
 </CardGroup>
 
 <Note>
-  The policies are defense in depth on the normal signing path, not a
-  containment guarantee. The local policy is a file, so it is worth nothing
-  against something that can already write to the user's disk; the Privy app
-  credentials authorize both signing and policy administration, so the backend
-  that holds them is the administrative trust boundary on that path.
+  The policies limit what FibX and Privy sign. They do not contain an attacker:
+  the local policy is a file, so it is worth nothing against something that can
+  already write to your disk, and an agent with a shell can clear it like you
+  can. The Privy app credentials authorize both signing and policy
+  administration, so the backend that holds them is the administrative trust
+  boundary on that path.
 </Note>
 
 ## Typical Workflow
@@ -100,19 +105,19 @@ A typical wallet workflow follows five steps:
 
 <Steps>
   <Step title="Choose how FibX signs">
-    Run `fibx auth setup`. It presents the three paths with their trade-offs — your own wallet over WalletConnect, a Privy server wallet via email OTP, or an imported private key — and creates a session that persists across commands.
+    Run `fibx auth setup`. It presents the three paths with their trade-offs — your own wallet over WalletConnect, a Privy server wallet via email OTP, or an imported private key — and starts the one you choose. The session persists across commands.
   </Step>
-  <Step title="Bound what it may sign">
-    Set a signing policy with `fibx policy set`. On the imported-key path this is the only limit there is; on the others it sits in front of the wallet's own approval or Privy's policy.
+  <Step title="Limit what it may sign">
+    Set a signing policy with `fibx policy set`. On the imported-key path it is the only limit you can set; on the others it sits in front of the wallet's own approval or Privy's policy.
   </Step>
   <Step title="Check Funds">
     Query native and ERC-20 token balances on the target chain, or inspect the full cross-chain portfolio with USD valuations.
   </Step>
   <Step title="Execute">
-    Review the amount, tokens, destination, chain, and any approval. Use the command-specific preview options where appropriate, then submit the operation on-chain. Over WalletConnect, approve it on your phone.
+    Preview the operation with `--simulate`. Review the amount, tokens, destination, chain, and any approval, then run it without the flag. Over WalletConnect, approve it on your phone.
   </Step>
   <Step title="Verify">
-    Check the transaction status and obtain the block explorer link.
+    `trade`, `send` and `aave` wait until the transaction is confirmed and print the block explorer link. If the outcome is unknown, look it up with `fibx tx-status` before you do anything else.
   </Step>
 </Steps>
 
@@ -125,8 +130,9 @@ npx fibx@latest quote 0.01 ETH USDC
 # Choose a signing path (interactive)
 npx fibx@latest auth setup
 
-# Cap what this wallet may sign on Base
-npx fibx@latest policy set base.maxValue 0.05
+# Limit what FibX may sign on Base in 24 hours
+npx fibx@latest policy set base.dailyValue 0.05
+npx fibx@latest policy set base.dailyToken.USDC 200
 
 # Check balance on Base
 npx fibx@latest balance
@@ -134,18 +140,19 @@ npx fibx@latest balance
 # View your cross-chain portfolio
 npx fibx@latest portfolio
 
-# Swap 0.01 ETH for USDC
+# Preview a swap of 0.01 ETH for USDC, then run it
+npx fibx@latest trade 0.01 ETH USDC --simulate
 npx fibx@latest trade 0.01 ETH USDC
 
-# Verify the transaction
-npx fibx@latest tx-status 0xabc...def
+# List what FibX signed on this machine
+npx fibx@latest history
 ```
 
 ## Three Ways to Use FibX
 
 <Tabs>
   <Tab title="As a CLI Tool">
-    Run commands directly in your terminal. Ideal for developers who want programmatic access to DeFi operations or need to script workflows.
+    Run commands directly in your terminal. Ideal for developers who want programmatic access to DeFi operations or need to script workflows. Every command takes `--json`, and the exit code tells a failure from an unknown outcome.
 
     ```bash
     npx fibx@latest portfolio --json
@@ -153,7 +160,7 @@ npx fibx@latest tx-status 0xabc...def
     ```
   </Tab>
   <Tab title="As an MCP Server">
-    Add `npx fibx mcp-start` to Cursor, Claude Desktop, VS Code, Windsurf or Antigravity and the model gets 19 typed tools. In a host that renders MCP Apps UI — Claude Desktop today — asking about your wallet, a price or a swap opens the FibX app inline, pre-filled from the conversation. See [MCP Configuration](/fibx-agent/mcp-configuration).
+    Add `npx fibx mcp-start` to Claude Desktop, Claude Code, Cursor, VS Code or another MCP client and the model gets 22 typed tools, or 13 that change nothing with `--read-only`. In a host that renders MCP Apps UI, such as Claude Desktop, asking about your wallet, a price or a swap opens the FibX app inline, pre-filled from the conversation. See [MCP Configuration](/fibx-agent/mcp-configuration).
 
     ```json
     { "mcpServers": { "fibx": { "command": "npx", "args": ["-y", "fibx", "mcp-start"] } } }
@@ -162,18 +169,19 @@ npx fibx@latest tx-status 0xabc...def
   <Tab title="As Agent Skills">
     Import the [fibx-skills](https://github.com/Fibrous-Finance/fibx-skills) into your AI agent's skill registry. The agent interprets natural language prompts and maps them to the appropriate CLI commands.
 
-    | User Prompt                      | Skill Triggered       |
-    | -------------------------------- | --------------------- |
-    | "How much USDC for 0.1 ETH?"    | `quote`               |
-    | "Connect my own wallet"          | `authenticate-wallet` |
-    | "Cap this wallet at 0.05 ETH"    | `policy`              |
-    | "What's my wallet address?"      | `wallet-info`         |
-    | "Swap 0.05 ETH to USDC"         | `trade`               |
-    | "Check my balance on Monad"      | `balance`             |
-    | "Show me my portfolio"           | `portfolio`           |
-    | "Send 10 USDC to 0x123..."      | `send`                |
-    | "Supply 100 USDC to Aave"       | `aave`                |
-    | "I'm getting rate limit errors"  | `config`              |
+    | User Prompt                         | Skill Triggered       |
+    | ----------------------------------- | --------------------- |
+    | "How much USDC for 0.1 ETH?"        | `quote`               |
+    | "Connect my own wallet"             | `authenticate-wallet` |
+    | "Cap this wallet at 0.05 ETH a day" | `policy`              |
+    | "What's my wallet address?"         | `wallet-info`         |
+    | "Swap 0.05 ETH to USDC"             | `trade`               |
+    | "Check my balance on Monad"         | `balance`             |
+    | "Show me my portfolio"              | `portfolio`           |
+    | "Send 10 USDC to 0x123..."          | `send`                |
+    | "Supply 100 USDC to Aave"           | `aave`                |
+    | "What has the agent signed?"        | `tx-status`           |
+    | "I'm getting rate limited"          | `config`              |
   </Tab>
 </Tabs>
 
@@ -182,8 +190,12 @@ npx fibx@latest tx-status 0xabc...def
 [fibx-telegram-bot](https://github.com/Fibrous-Finance/fibx-telegram-bot) puts the
 same execution layer in a chat window. It drives the FibX MCP server, exposing
 capabilities such as quotes, swaps, transfers, portfolio, and Aave through
-natural language rather than CLI flags.
+natural language rather than CLI flags. Users sign in by email, with a Privy
+wallet.
 
+- **A button before every signature.** A swap, a transfer, an Aave action or a
+  revocation runs only after you press Confirm under a message with its exact
+  arguments.
 - **Bring your own model.** Choose OpenAI, Claude or Gemini and supply your own
   API key. There is no shared key and no centralized inference billing; keys are
   encrypted at rest. `/deletekey` clears the provider configuration and
@@ -199,16 +211,16 @@ natural language rather than CLI flags.
 
 <CardGroup cols={2}>
   <Card title="npm Package" icon="npm" href="https://www.npmjs.com/package/fibx">
-    fibx v0.10.0 — install and version history
+    Install and version history
   </Card>
   <Card title="Agent Skills" icon="github" href="https://github.com/Fibrous-Finance/fibx-skills">
     Eleven pre-built skills for AI agent integration
   </Card>
   <Card title="MCP Configuration" icon="plug" href="/fibx-agent/mcp-configuration">
-    Connect FibX to Cursor, Claude Desktop, VS Code, Windsurf, and Antigravity — and open the FibX app in the chat
+    Connect FibX to Claude Desktop, Claude Code, Cursor, VS Code and other MCP clients — and open the FibX app in the chat
   </Card>
   <Card title="Signing Paths and Policy" icon="shield-halved" href="/fibx-agent/signing">
-    Your own wallet, Privy, or an imported key — and the local file that bounds all three
+    Your own wallet, Privy, or an imported key — and the local file that limits all three
   </Card>
   <Card title="MCP Registry" icon="book" href="https://registry.modelcontextprotocol.io">
     Listed as `finance.fibrous/fibx`

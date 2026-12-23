@@ -1,6 +1,6 @@
 ---
 title: "CLI Command Reference"
-description: "Complete reference for all fibx CLI commands — authentication, signing policy, portfolio, balance, send, trade, Aave V3, configuration, and transaction status."
+description: "Complete reference for all fibx CLI commands — authentication, signing policy, portfolio, balance, send, trade, approvals, Aave V3, history, configuration, transaction status, exit codes, and errors."
 ---
 
 Commands use this general pattern:
@@ -9,28 +9,34 @@ Commands use this general pattern:
 npx fibx@latest <command> [arguments] [options]
 ```
 
-Commands that accept `--chain` default to `base` unless documented otherwise.
+- `--help` on any command lists its arguments and options.
+- `--chain` picks the chain: `base` (the default), `hyperevm`, or `monad`.
+- Tokens are named by symbol or contract address and have to be on Fibrous's list
+  for the chain. [`tokens`](#tokens-supported-tokens) prints it.
+- Amounts are whole tokens with a dot as the decimal point: `1.5`. `1,5` and
+  `$100` are refused.
+- `--json` prints one JSON document on stdout, for a failure too. Progress goes to
+  stderr.
 
 ---
 
-## quote — Price Quotes (No Auth)
+## quote: Price Quotes (No Auth)
 
 Get a swap price without a wallet, a session, or any setup. It is the fastest
 pricing entry point for trying FibX or answering a question before a user has
-logged in. Other public or local commands, including `status`, `tx-status`,
-`config`, `policy`, and `aave markets`, also work without an active session.
+logged in.
 
 ```bash
-npx fibx@latest quote <amount> <from-token> <to-token> [--chain <chain>] [--slippage <number>] [--json]
+npx fibx@latest quote <amount> <from> <to> [--chain <chain>] [--slippage <percent>] [--json]
 ```
 
-| Parameter    | Type   | Required | Description                                    |
-| ------------ | ------ | -------- | ---------------------------------------------- |
-| `amount`     | number | Yes      | Amount of the input token                      |
-| `from-token` | string | Yes      | Input token symbol or supported contract address |
-| `to-token`   | string | Yes      | Output token symbol or supported contract address |
-| `chain`      | string | No       | `base`, `hyperevm`, or `monad`                 |
-| `slippage`   | number | No       | Slippage tolerance in percent (default: `0.5`) |
+| Parameter  | Type   | Required | Description                                                  |
+| ---------- | ------ | -------- | ------------------------------------------------------------ |
+| `amount`   | number | Yes      | Amount of the token to sell                                  |
+| `from`     | string | Yes      | Token to sell, symbol or address                             |
+| `to`       | string | Yes      | Token to buy, symbol or address                              |
+| `chain`    | string | No       | `base`, `hyperevm`, or `monad`                               |
+| `slippage` | number | No       | Slippage tolerance in percent, 0.01 to 50 (default: `0.5`)   |
 
 ### Examples
 
@@ -45,25 +51,65 @@ npx fibx@latest quote 1 MON USDC --chain monad
 npx fibx@latest quote 0.1 ETH USDC --json
 ```
 
-For routed swaps, the output shows the input and output amounts, exchange rate,
-slippage, router, and chain. A direct native/wrapped-native pair instead reports
-a 1:1 `wrap` or `unwrap` operation without slippage or router fields. To execute
-the same trade, use [`trade`](#trade-swap-tokens) with the same arguments once
-authenticated.
+```json
+{
+  "input": "0.1 ETH",
+  "output": "~152.05036 USDC",
+  "rate": "1 ETH ≈ 1520.5 USDC",
+  "minReceived": "151.290109 USDC",
+  "priceImpact": "0.14%",
+  "slippage": "0.5%",
+  "router": "0x274602a953847d807231d2370072f5f4e4594b44",
+  "chain": "base"
+}
+```
+
+`minReceived` is the least the swap would accept, and `priceImpact` the share of
+the value lost to thin liquidity (`unknown` when a price is missing). Without
+`--json`, the output ends with the [`trade`](#trade-swap-tokens) command that
+executes this quote and accepts no less than its minimum. A direct
+native/wrapped-native pair reports a 1:1 `operation` instead, without
+`minReceived`, `priceImpact`, `slippage` or `router`.
 
 ---
 
-## auth — Authentication
+## tokens: Supported Tokens
+
+List the tokens a chain supports, with name, price and address. No session is
+needed.
+
+```bash
+npx fibx@latest tokens [query] [--chain <chain>] [--json]
+```
+
+| Parameter | Type   | Required | Description                                                    |
+| --------- | ------ | -------- | -------------------------------------------------------------- |
+| `query`   | string | No       | Only tokens with this in their symbol, name or address         |
+
+```bash
+# Every token on Base
+npx fibx@latest tokens
+
+# Tokens on Monad with "usd" in their symbol or name
+npx fibx@latest tokens usd --chain monad
+```
+
+---
+
+## auth: Authentication
 
 Manage the wallet session. Authentication is required before commands that
-inspect or act on a wallet. Three signing paths are available; each of these
+read or act on a wallet. Three signing paths are available; each of these
 commands **replaces** the active session. The comparison is on
 [Signing Paths and the Local Policy](/fibx-agent/signing).
 
+When a command would delete an imported key, it asks first. `--yes` (`-y`) on
+`connect`, `verify`, `import` and `logout` answers that for a script.
+
 ### auth setup
 
-Choose how FibX should sign, with the trade-offs explained. Interactive: it
-asks one question and runs the matching flow below.
+Choose how FibX should sign, with the trade-offs explained. It asks a question,
+so it needs a terminal, and then starts the matching flow below.
 
 ```bash
 npx fibx@latest auth setup
@@ -74,31 +120,35 @@ npx fibx@latest auth setup
 Pair a wallet you already have over WalletConnect. The CLI prints a QR code
 and a `wc:` URI and waits for the wallet app to approve. Every later
 transaction is approved in that wallet, on your phone; nothing is signed on
-this machine.
+this machine. The chains you want to trade on have to be in the wallet when you
+pair.
 
 ```bash
 npx fibx@latest auth connect
 
-# For a host that renders its own QR: prints { "uri": "wc:…" }
+# For a host that renders its own QR: one JSON document per line, {"uri":"wc:…"} first
 npx fibx@latest auth connect --json
 ```
 
 ### auth import (Private Key)
 
 Import an existing private key to create a local wallet session that runs
-unattended. The CLI opens an interactive prompt where you paste the key.
+unattended. The CLI asks for the key at a prompt, or reads it from standard
+input with `--stdin`. It is never an argument.
 
 ```bash
 npx fibx@latest auth import
+npx fibx@latest auth import --stdin < key.txt
 ```
 
 The key is encrypted at rest with AES-256-GCM and signs locally. No external
 server holds your private key with this method — and the local signing policy
-is the only thing bounding it, so set one with [`policy`](#policy-signing-policy).
+is the only limit you can set on it, so set one with
+[`policy`](#policy-signing-policy).
 
 ### auth login / auth verify (Email OTP)
 
-Authentication via email OTP. This creates a server-managed wallet through [Privy](https://privy.io) — useful when you do not have an existing private key and want FibX to act without you.
+Authentication via email OTP. This creates a server-managed wallet through [Privy](https://privy.io) — useful when you do not have an existing private key and want FibX to act without you. The session lasts 7 days.
 
 ```bash
 # Step 1: Send OTP to email
@@ -123,63 +173,73 @@ npx fibx@latest auth logout
 
 ---
 
-## policy — Signing Policy
+## policy: Signing Policy
 
-Read and change the local signing policy: a JSON file the user owns, evaluated
-before every signature on all three signing paths. No session is needed.
+Read and change the local signing policy: a JSON file you own, checked before
+every signature on all three signing paths. No session is needed.
 
 ```bash
-npx fibx@latest policy show
+npx fibx@latest policy show [--json]
 npx fibx@latest policy set <rule> <value>
-npx fibx@latest policy clear [rule] [-y]
+npx fibx@latest policy clear [rule] [--yes]
 ```
 
-| Rule                          | Meaning                                                    | Example                                   |
-| ----------------------------- | ---------------------------------------------------------- | ----------------------------------------- |
-| `<chain>.maxValue`            | Largest native value (ETH / HYPE / MON) in one transaction | `base.maxValue 0.05`                      |
-| `allowedChains`               | Chains anything may be signed on (comma-separated)         | `allowedChains base,monad`                |
-| `<chain>.allowedDestinations` | Addresses anything may be sent to on that chain            | `base.allowedDestinations 0xAbC…,0xDeF…`  |
-| `expiry`                      | When the whole policy stops applying (ISO-8601)            | `expiry 2026-12-31T00:00:00Z`             |
+| Rule                                                     | Limits                                                                                     |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `<chain>.maxValue`, `<chain>.dailyValue`                 | Native coin in one transaction, and in 24 hours                                            |
+| `<chain>.maxToken.<token>`, `<chain>.dailyToken.<token>` | One token in one transaction (approvals included), and in 24 hours                         |
+| `<chain>.allowedRecipients`                              | Who may receive native coin and tokens                                                     |
+| `<chain>.allowedDestinations`                            | The address a transaction is sent to. For a token that is its contract, not who receives it |
+| `<chain>.maxFee`                                         | Network fee of one transaction (default: 0.005 ETH, 0.2 HYPE, 50 MON)                      |
+| `maxSlippage`                                            | Slippage a swap may be signed with, in percent                                             |
+| `allowedChains`                                          | Chains to sign on                                                                          |
+| `expiry`                                                 | From the start of that day (`YYYY-MM-DD`, UTC) nothing is signed                           |
 
-`set` replaces the rule's previous value. `clear` with no rule removes the
-whole policy and asks for confirmation; `-y` skips the question. A
-transaction outside the policy is refused before any signature is requested,
-with `POLICY_BLOCKED` and the rule named.
+`set` replaces the rule's previous value; lists are comma-separated. `show`
+prints the rules, and what is used of the daily ones. `clear` with no rule
+removes the whole policy and asks for confirmation; `--yes` (`-y`) skips the
+question. A transaction outside the policy is refused before any signature is
+requested, with `POLICY_BLOCKED` and the rule named. What each rule counts is on
+[Signing Paths and the Local Policy](/fibx-agent/signing#what-each-rule-sees).
 
 <Warning>
-  `maxValue` bounds the native value only. An ERC-20 transfer reaches the
-  policy with `value: 0`, so the cap never sees the token amount;
-  `allowedDestinations` is what bounds where tokens may go.
+  `maxValue` and `dailyValue` see the native coin only. A token transfer reaches
+  the policy with a native value of 0, so each token needs a `maxToken` or
+  `dailyToken` rule of its own, and only `allowedRecipients` limits who gets it.
 </Warning>
 
 <Note>
-  No file means everything is permitted. A file that exists but cannot be
-  parsed means **everything is refused** until it is fixed or cleared — a
-  corrupt policy does not fail open.
+  No file means that only a few built-in limits apply. A file that exists but
+  cannot be parsed means **everything is refused** until it is fixed or
+  cleared — a corrupt policy does not fail open.
 </Note>
 
 ### Examples
 
 ```bash
-# Cap one transaction's native value on Base
-npx fibx@latest policy set base.maxValue 0.05
+# At most 0.05 ETH and 200 USDC in 24 hours on Base
+npx fibx@latest policy set base.dailyValue 0.05
+npx fibx@latest policy set base.dailyToken.USDC 200
 
-# Only allow Base and Monad
+# At most 0.02 ETH in one transaction
+npx fibx@latest policy set base.maxValue 0.02
+
+# Only sign on Base and Monad
 npx fibx@latest policy set allowedChains base,monad
 
-# Only allow sends to two addresses on Base
-npx fibx@latest policy set base.allowedDestinations 0xAbC...,0xDeF...
+# Only pay these two addresses on Base, whatever the token
+npx fibx@latest policy set base.allowedRecipients 0x1111111111111111111111111111111111111111,0x2222222222222222222222222222222222222222
 
-# Remove the cap
+# Remove one limit
 npx fibx@latest policy clear base.maxValue
 ```
 
 ---
 
-## status — Session Status
+## status: Session Status
 
-Check whether a session is active, which signing path it uses, and the
-authenticated wallet address.
+Check whether a session is active, which signing path it uses, the
+authenticated wallet address, and whether the Fibrous API answers.
 
 ```bash
 npx fibx@latest status [--chain <chain>] [--json]
@@ -187,7 +247,7 @@ npx fibx@latest status [--chain <chain>] [--json]
 
 ---
 
-## address — Wallet Address
+## address: Wallet Address
 
 Print the active wallet address.
 
@@ -197,9 +257,10 @@ npx fibx@latest address [--json]
 
 ---
 
-## wallets — Wallet Details
+## wallets: Wallet Details
 
-Show the active wallet details for the current session.
+Show the active wallet details for the current session: address, wallet ID,
+signing path, and when the session was created.
 
 ```bash
 npx fibx@latest wallets [--json]
@@ -207,7 +268,7 @@ npx fibx@latest wallets [--json]
 
 ---
 
-## portfolio — Cross-Chain Portfolio
+## portfolio: Cross-Chain Portfolio
 
 View a consolidated portfolio across all supported chains with USD-valued token holdings and DeFi positions.
 
@@ -230,12 +291,15 @@ npx fibx@latest portfolio --json
 ```
 
 <Note>
-  The portfolio view aggregates holdings across Base, HyperEVM, and Monad. It also includes Aave V3 collateral and debt positions when available.
+  The portfolio covers Base, HyperEVM, and Monad, and includes Aave V3 supplies
+  and debt. A token without a known price shows `no price` (`null` in JSON). When
+  a chain or a price is missing, the output says so (`incomplete` in JSON), and
+  the total is too low.
 </Note>
 
 ---
 
-## balance — Check Balances
+## balance: Check Balances
 
 Fetch native and ERC-20 token balances for the authenticated wallet.
 
@@ -268,27 +332,33 @@ npx fibx@latest balance [--chain <chain>] [--json]
 
 ---
 
-## send — Transfer Tokens
+## send: Transfer Tokens
 
-Send native tokens or ERC-20 tokens to a recipient address. FibX performs a
-command-specific preflight before submission.
+Send native tokens or ERC-20 tokens to a recipient address. FibX simulates the
+transfer and checks the signing policy before it signs, then waits until the
+transfer is confirmed.
 
 ```bash
 npx fibx@latest send <amount> <recipient> [token] [--chain <chain>] [--simulate] [--json]
 ```
 
-| Parameter   | Type   | Required | Description                                  |
-| ----------- | ------ | -------- | -------------------------------------------- |
-| `amount`    | number | Yes      | Amount to send                               |
-| `recipient` | string | Yes      | Destination address (`0x...`)                |
-| `token`     | string | No       | Token symbol or supported contract address; omit for native token |
-| `chain`     | string | No       | `base`, `hyperevm`, or `monad`               |
-| `simulate`  | flag   | No       | Preview the transfer without submitting it    |
-| `json`      | flag   | No       | Output as JSON                               |
+| Parameter   | Type   | Required | Description                                                       |
+| ----------- | ------ | -------- | ----------------------------------------------------------------- |
+| `amount`    | number | Yes      | Amount to send                                                    |
+| `recipient` | string | Yes      | The full `0x` address; names are not resolved                     |
+| `token`     | string | No       | Token symbol or address; omit for the native token                |
+| `chain`     | string | No       | `base`, `hyperevm`, or `monad`                                    |
+| `simulate`  | flag   | No       | Check and price the transfer without sending it                   |
+| `json`      | flag   | No       | Output as JSON                                                    |
 
 If `token` is omitted, the chain's native token is used (ETH on Base, HYPE on HyperEVM, MON on Monad).
 
+An address in mixed case is checked against its checksum. The zero address, the
+token's own contract and the Fibrous router are refused as recipients.
+
 ### Examples
+
+Replace `0xRecipient` with the address to pay.
 
 ```bash
 # Send native ETH on Base
@@ -309,38 +379,49 @@ npx fibx@latest send 0.1 0xRecipient --simulate
 ## trade: Swap Tokens
 
 Exchange one token for another via Fibrous aggregation. The CLI finds a route,
-handles token approvals, estimates the main swap path, and submits it.
+checks that it is the swap you asked for, handles the token approval, and waits
+until the swap is confirmed. `swap` is another name for this command.
 
 ```bash
-npx fibx@latest trade <amount> <from_token> <to_token> [--chain <chain>] [--slippage <n>] [--approve-max] [--simulate] [--json]
+npx fibx@latest trade <amount> <from> <to> [options]
 ```
 
-| Parameter     | Type   | Required | Description                                    |
-| ------------- | ------ | -------- | ---------------------------------------------- |
-| `amount`      | number | Yes      | Amount of the source token to swap             |
-| `from_token`  | string | Yes      | Source token symbol or supported contract address |
-| `to_token`    | string | Yes      | Target token symbol or supported contract address |
-| `chain`       | string | No       | `base`, `hyperevm`, or `monad`                 |
-| `slippage`    | number | No       | Slippage tolerance in percent (default: `0.5`), 0.01–50 |
-| `approve-max` | flag   | No       | Use infinite approval instead of exact amount  |
-| `simulate`    | flag   | No       | Return a no-broadcast preview of the main swap |
-| `json`        | flag   | No       | Output as JSON                                 |
+| Parameter          | Type   | Required | Description                                                                                      |
+| ------------------ | ------ | -------- | ------------------------------------------------------------------------------------------------ |
+| `amount`           | number | Yes      | Amount of the token to sell                                                                      |
+| `from`             | string | Yes      | Token to sell, symbol or address                                                                 |
+| `to`               | string | Yes      | Token to buy, symbol or address                                                                  |
+| `chain`            | string | No       | `base`, `hyperevm`, or `monad`                                                                   |
+| `slippage`         | number | No       | Slippage tolerance in percent, 0.01 to 50 (default: `0.5`)                                       |
+| `min-received`     | number | No       | Never accept less than this, in the token you buy. Use the `minReceived` of a quote              |
+| `max-price-impact` | number | No       | Percent of the value the swap may lose to thin liquidity (default: `15`; `100` accepts any loss) |
+| `approve-max`      | flag   | No       | Give the router an unlimited allowance instead of the exact amount                               |
+| `simulate`         | flag   | No       | Check and price the swap without sending it                                                      |
+| `json`             | flag   | No       | Output as JSON                                                                                   |
+
+Slippage is measured from the price at the moment of the swap. `--min-received`
+holds the swap to a price you saw earlier: if the route gives less, it fails with
+`PRICE_MOVED`. A swap that loses more than the price impact limit, or whose loss
+cannot be told because a price is missing, fails with `PRICE_IMPACT`. For less
+than a dollar, a known price impact is not limited.
 
 <Note>
-  The `trade` command automatically detects **Wrap** (Native → Wrapped) and **Unwrap** (Wrapped → Native) operations and executes them directly via contract calls, bypassing the aggregator routing to save gas.
+  The `trade` command automatically detects **Wrap** (Native → Wrapped) and **Unwrap** (Wrapped → Native) operations and executes them directly via contract calls, at 1:1.
 </Note>
 
 <Note>
-  If the source is an ERC-20 token with insufficient allowance,
-  `trade --simulate` returns `requiresApproval: true` without submitting an
-  approval. Because the swap cannot be estimated safely in that state, the
-  preview omits the gas estimate.
+  `--simulate` shows `minReceived`, `priceImpact`, `requiresApproval`,
+  `estimatedGas` in gas units and `estimatedFee` in the native coin. On Monad,
+  when the swap needs an approval first, the preview has
+  `simulated: "approval only"` in place of gas and fee: the balance, the price and
+  the policy were checked, but the swap itself was not run.
 </Note>
 
 <Warning>
-  A live routed ERC-20 trade may confirm an approval transaction before
-  estimating and submitting the swap. If the later swap step fails, that
-  approval remains on-chain. `--simulate` broadcasts neither transaction.
+  Selling an ERC-20 token can take two transactions: an approval for exactly the
+  amount, then the swap. The approval is only sent once the balance, the price and
+  the policy allow the swap. If the swap still fails, the error names the approval
+  that is left. Take it back with [`revoke`](#approvals-and-revoke-token-approvals).
 </Warning>
 
 ### Examples
@@ -361,6 +442,15 @@ npx fibx@latest trade <amount> <from_token> <to_token> [--chain <chain>] [--slip
     npx fibx@latest trade 1 MON USDC --chain monad
     ```
   </Tab>
+  <Tab title="Quoted Price">
+    ```bash
+    # Prints, among others, minReceived 151.290109 USDC
+    npx fibx@latest quote 0.1 ETH USDC
+
+    # Fails with PRICE_MOVED if the price has dropped since
+    npx fibx@latest trade 0.1 ETH USDC --min-received 151.290109
+    ```
+  </Tab>
   <Tab title="Custom Slippage">
     ```bash
     npx fibx@latest trade 0.1 ETH USDC --slippage 1.0
@@ -375,77 +465,106 @@ npx fibx@latest trade <amount> <from_token> <to_token> [--chain <chain>] [--slip
 
 ---
 
-## aave — Aave V3 (Base Only)
+## approvals and revoke: Token Approvals
+
+`approvals` shows what the Fibrous router and the Aave pool may still take from
+the wallet on one chain. FibX approves no other contract, and approvals you gave
+to others elsewhere are not listed. `revoke` sets an approval back to zero.
+
+```bash
+npx fibx@latest approvals [--chain <chain>] [--json]
+npx fibx@latest revoke <token> [--spender <address>] [--chain <chain>] [--simulate] [--json]
+```
+
+| Parameter  | Type   | Required | Description                                                                    |
+| ---------- | ------ | -------- | ------------------------------------------------------------------------------ |
+| `token`    | string | Yes      | Token symbol or address                                                        |
+| `spender`  | string | No       | Another contract to cut off. Without it, the Fibrous router and the Aave pool are |
+| `simulate` | flag   | No       | Check and price the revocation without sending it                              |
+
+### Examples
+
+```bash
+# What may still be taken on Base
+npx fibx@latest approvals
+
+# Take back every USDC approval that FibX gave on Base
+npx fibx@latest revoke USDC
+```
+
+---
+
+## aave: Aave V3 (Base Only)
 
 Manage Aave V3 lending positions on Base. Supply assets to earn yield, borrow against collateral, repay debt, or withdraw.
 
 <Warning>
-  Aave V3 operations always target **Base**. The global `--chain` option does
-  not change the Aave network, so omit it for `aave` commands.
+  Aave V3 operations always target **Base**. `aave` with another `--chain` is
+  refused.
 </Warning>
 
 ```bash
-npx fibx@latest aave <action> [amount] [token] [--simulate] [--json]
+npx fibx@latest aave <action> [amount] [token] [--simulate] [--accept-risk] [--json]
 ```
 
-| Parameter | Type   | Required              | Description                                       |
-| --------- | ------ | --------------------- | ------------------------------------------------- |
-| `action`  | string | Yes                   | `status`, `markets`, `supply`, `borrow`, `repay`, `withdraw` |
-| `amount`  | string | Yes (except `status`, `markets`) | Amount or `max` for full repay/withdraw  |
-| `token`   | string | Yes (except `status`, `markets`) | Token symbol or supported contract address |
-| `simulate`| flag   | No                    | Return a request-only, no-broadcast preview        |
-| `json`    | flag   | No                    | Output as JSON                                    |
+| Parameter     | Type   | Required              | Description                                       |
+| ------------- | ------ | --------------------- | ------------------------------------------------- |
+| `action`      | string | Yes                   | `status`, `markets`, `supply`, `borrow`, `repay`, `withdraw` |
+| `amount`      | string | Yes (except `status`, `markets`) | Amount, or `max` to repay or withdraw everything |
+| `token`       | string | Yes (except `status`, `markets`) | Symbol or address of an Aave market    |
+| `simulate`    | flag   | No                    | Run every step on the current block without sending |
+| `accept-risk` | flag   | No                    | Allow a health factor under 1.1                   |
+| `json`        | flag   | No                    | Output as JSON                                    |
 
 ### Actions
 
 | Action     | Description                                | Example                                          |
 | ---------- | ------------------------------------------ | ------------------------------------------------ |
-| `status`   | Health factor, collateral, debt, and available borrowing | `npx fibx@latest aave status`       |
-| `markets`  | Browse reserves with APY and supply/borrow totals | `npx fibx@latest aave markets`           |
-| `supply`   | Deposit assets; ETH input can auto-wrap to WETH | `npx fibx@latest aave supply 1 ETH`          |
-| `borrow`   | Borrow against collateral; the ETH market returns WETH | `npx fibx@latest aave borrow 50 USDC` |
-| `repay`    | Repay debt; ETH input can auto-wrap to WETH | `npx fibx@latest aave repay max ETH`         |
-| `withdraw` | Withdraw assets; ETH input can auto-unwrap WETH to ETH | `npx fibx@latest aave withdraw max ETH` |
+| `status`   | Health factor, supplies, debts, and available borrowing | `npx fibx@latest aave status`       |
+| `markets`  | Markets with rates, liquidity and loan-to-value (no session needed) | `npx fibx@latest aave markets` |
+| `supply`   | Deposit assets                             | `npx fibx@latest aave supply 1 ETH`              |
+| `borrow`   | Borrow against collateral                  | `npx fibx@latest aave borrow 50 USDC`            |
+| `repay`    | Repay debt                                 | `npx fibx@latest aave repay max ETH`             |
+| `withdraw` | Withdraw assets                            | `npx fibx@latest aave withdraw max ETH`          |
 
-### ETH ↔ WETH Auto-Wrap
+### ETH and WETH
 
-For the ETH market, `supply` and `repay` can wrap ETH to WETH, while `withdraw`
-can unwrap WETH to ETH. Borrowing the ETH market returns WETH; the borrowed
-asset is not auto-unwrapped.
+Aave holds WETH. With `ETH` as the token, `supply` and `repay` use the WETH you
+hold first and wrap the rest from ETH, `withdraw` unwraps what was withdrawn, and
+`borrow` gives you WETH.
 
 ```bash
-npx fibx@latest aave supply 1 ETH         # Auto-wraps ETH → WETH and supplies
+npx fibx@latest aave supply 1 ETH         # Wraps the ETH it needs and supplies
 npx fibx@latest aave supply 100 USDC      # Supply ERC-20 directly
-npx fibx@latest aave markets              # Browse reserves with APY and supply/borrow totals
+npx fibx@latest aave markets              # Browse markets with rates and liquidity
 npx fibx@latest aave borrow 50 USDC       # Borrow
 npx fibx@latest aave repay 50 USDC        # Repay partial USDC debt
-npx fibx@latest aave repay max ETH        # Auto-wraps ETH and repays full WETH debt
-npx fibx@latest aave withdraw max ETH     # Withdraws WETH and auto-unwraps to ETH
-npx fibx@latest aave supply 1 ETH --simulate # Preview the request only
+npx fibx@latest aave repay max ETH        # Repay the whole WETH debt
+npx fibx@latest aave withdraw max ETH     # Withdraw everything as ETH
+npx fibx@latest aave supply 1 ETH --simulate # Run every step without sending
 ```
 
 <Note>
-  An Aave `--simulate` result summarizes the normalized request without
-  broadcasting it. It does not perform on-chain validation, simulate the
-  contract call, or estimate gas.
+  `--simulate` shows the steps, the health factor before and after, and the
+  network fee.
 </Note>
 
 <Warning>
-  A live `supply` or `repay` may submit wrap and approval transactions before
-  the Aave call. An ETH `withdraw` submits the Aave withdrawal before a separate
-  unwrap transaction; the reported `txHash` is the Aave withdrawal hash. If a
-  later step fails, earlier transactions remain on-chain. In particular,
-  `aave withdraw max ETH` unwraps the wallet's entire WETH balance after the
-  withdrawal, including WETH held before the command.
+  An action can take several transactions: wrap, approve, the action itself, and
+  unwrap. FibX checks all of them on the current block before it signs the first,
+  and waits for each to confirm. If a later one still fails, the earlier ones stay
+  on-chain, and the error lists them.
 </Warning>
 
 ### Health Factor
 
-Before borrowing, always check `aave status`. The Health Factor indicates liquidation risk:
+The Health Factor compares the collateral with the debt. Below 1 the position is
+liquidated. After a `borrow` or a `withdraw`:
 
-- **Above 1.5** — Lower liquidation risk, but not risk-free
-- **Between 1.1 and 1.5** — Liquidation risk warning
-- **Below 1.1** — High liquidation risk, proceed with extreme caution
+- **1.5 or more** — no warning, but not risk-free
+- **Between 1.1 and 1.5** — FibX goes ahead and warns: an ordinary price move can
+  lead to liquidation
+- **Below 1.1** — refused with `HEALTH_FACTOR`, unless you add `--accept-risk`
 
 <Note>
   `max` is supported only for `repay` and `withdraw`; `supply max` and
@@ -455,9 +574,11 @@ Before borrowing, always check `aave status`. The Health Factor indicates liquid
 
 ---
 
-## config — RPC Configuration
+## config: RPC Configuration
 
-View and modify local fibx CLI configuration. Used primarily to set custom RPC URLs when hitting rate limits on public endpoints.
+Choose the RPC endpoint of a chain. FibX comes with several public endpoints per
+chain and moves to the next one when one fails or throttles. An endpoint of your
+own replaces all of them on that chain.
 
 ```bash
 npx fibx@latest config <subcommand> [chain] [url]
@@ -465,26 +586,31 @@ npx fibx@latest config <subcommand> [chain] [url]
 
 | Subcommand  | Description                             | Example                                                                  |
 | ----------- | --------------------------------------- | ------------------------------------------------------------------------ |
-| `set-rpc`   | Set a custom RPC URL for a chain        | `npx fibx@latest config set-rpc base https://mainnet.base.org`          |
-| `get-rpc`   | View the current RPC URL for a chain    | `npx fibx@latest config get-rpc base`                                   |
-| `reset-rpc` | Reset one chain or all chains to default | `npx fibx@latest config reset-rpc base`                                 |
-| `list`      | List all custom configurations          | `npx fibx@latest config list`                                            |
+| `set-rpc`   | Use your own endpoint for a chain       | `npx fibx@latest config set-rpc base https://mainnet.base.org`          |
+| `get-rpc`   | Show which endpoints a chain uses       | `npx fibx@latest config get-rpc base`                                   |
+| `reset-rpc` | Go back to the built-in endpoints, for one chain or all | `npx fibx@latest config reset-rpc base`                 |
+| `list`      | List the custom endpoints               | `npx fibx@latest config list`                                            |
 
 | Parameter | Type   | Required | Description                                  |
 | --------- | ------ | -------- | -------------------------------------------- |
 | `chain`   | string | Conditional | Required for `set-rpc` and `get-rpc`; optional for `reset-rpc` |
-| `url`     | string | Yes (`set-rpc`) | Full HTTP(S) RPC endpoint URL         |
+| `url`     | string | Yes (`set-rpc`) | HTTPS endpoint of that chain; `http://` only for localhost |
+
+`set-rpc` asks the endpoint which chain it serves and saves it only if that is the
+right one.
 
 <Note>
   Configuration is stored in the OS-specific FibX config directory and persists
-  across sessions. Typical paths are `~/.config/fibx-nodejs/config.json` on
-  Linux and `~/Library/Preferences/fibx-nodejs/config.json` on macOS.
+  across sessions: `~/.config/fibx-nodejs/config.json` on Linux,
+  `~/Library/Preferences/fibx-nodejs/config.json` on macOS, and
+  `%APPDATA%\fibx-nodejs\Config\config.json` on Windows. A running MCP server
+  picks up a change at once.
 </Note>
 
 ### Examples
 
 ```bash
-# Handle rate limit on Base
+# Use one endpoint of your choice on Base (here the public one that Base runs)
 npx fibx@latest config set-rpc base https://mainnet.base.org
 
 # Check configured RPC
@@ -502,9 +628,24 @@ npx fibx@latest config list
 
 ---
 
-## tx-status — Transaction Status
+## doctor: Health Check
+
+Check the version, the files, the session, the policy, every RPC endpoint and the
+Fibrous API. Run it first when something does not work.
+
+```bash
+npx fibx@latest doctor [--json]
+```
+
+It exits with 1 when something is broken. Its output names no address, no key and
+no full URL, so you can paste it into an issue.
+
+---
+
+## tx-status: Transaction Status
 
 Check the on-chain status of a transaction and retrieve the block explorer link.
+A pending transaction is waited for, up to 3 minutes. No session is needed.
 
 ```bash
 npx fibx@latest tx-status <hash> [--chain <chain>] [--json]
@@ -535,21 +676,139 @@ npx fibx@latest tx-status <hash> [--chain <chain>] [--json]
 }
 ```
 
+`status` is `success`, `reverted` or `pending`. All three exit with 0, so read the
+field. A transaction that no endpoint knows fails with `TX_NOT_FOUND`.
+
+---
+
+## history: Signed Transactions
+
+List what FibX signed on this machine, newest first, from the CLI and from every
+agent. No session is needed.
+
+```bash
+npx fibx@latest history [--limit <count>] [--chain <chain>] [--json]
+```
+
+| Parameter | Type   | Required | Description                                       |
+| --------- | ------ | -------- | ------------------------------------------------- |
+| `limit`   | number | No       | How many (default: `20`); `-n` for short          |
+| `chain`   | string | No       | Only this chain (default: all of them)            |
+| `json`    | flag   | No       | Output as JSON                                    |
+
+```json
+{
+  "count": 1,
+  "transactions": [
+    {
+      "at": "2026-12-23T10:05:06.000Z",
+      "chain": "base",
+      "action": "swap",
+      "amount": "0.02",
+      "token": "ETH",
+      "recipient": "0x...",
+      "txHash": "0x...",
+      "explorer": "https://basescan.org/tx/0x..."
+    }
+  ]
+}
+```
+
+<Note>
+  This is a record of signatures, not of outcomes: look a hash up with
+  `tx-status`. An entry without a hash may never have gone out, or may still wait
+  for approval in your wallet.
+</Note>
+
+---
+
+## completion: Shell Completion
+
+Print a completion script for `bash`, `zsh`, or `fish`. It completes the `fibx`
+command, so it needs a [global installation](/fibx-agent/installation#installation-options).
+
+```bash
+# zsh
+echo 'eval "$(fibx completion zsh)"' >> ~/.zshrc
+
+# bash
+echo 'eval "$(fibx completion bash)"' >> ~/.bashrc
+
+# fish
+fibx completion fish > ~/.config/fish/completions/fibx.fish
+```
+
+---
+
+## mcp-start: MCP Server
+
+Serve FibX to an AI agent over MCP (stdio). An MCP client starts it for you; see
+[MCP Configuration](/fibx-agent/mcp-configuration).
+
+```bash
+npx fibx mcp-start [--read-only]
+```
+
+`--read-only` offers only the tools that change nothing.
+
+---
+
+## Exit Codes
+
+| Code         | Meaning                                                                                         |
+| ------------ | ----------------------------------------------------------------------------------------------- |
+| `0`          | Done. For `trade`, `send`, `aave` and `revoke`: confirmed on-chain                              |
+| `1`          | Failed. For `doctor`: something is broken                                                       |
+| `2`          | The command line is wrong: an unknown command or option, a missing argument, an impossible value |
+| `3`          | **Outcome unknown.** The transaction was sent and may still land                                |
+| `130`, `143` | Interrupted                                                                                     |
+
+<Warning>
+  After exit code 3, or when a run was cut off, never repeat the command: that can
+  pay twice. Look the transaction up with `tx-status`. Its hash goes to stderr as
+  soon as it is sent, before FibX waits for the block (up to 3 minutes), and
+  `history` has it too.
+</Warning>
+
 ---
 
 ## Error Reference
 
+With `--json`, a failure is a document on stdout. `details` is there when there is
+more to say:
+
+```json
+{
+  "error": true,
+  "code": "POLICY_BLOCKED",
+  "message": "Transaction exceeds the per-transaction cap on base: 0.1 ETH attempted, 0.05 allowed. See all rules with `fibx policy show`.",
+  "details": {
+    "rule": "maxValue"
+  }
+}
+```
+
 Common errors across all commands:
 
-| Error                  | Cause                                          | Resolution                                        |
-| ---------------------- | ---------------------------------------------- | ------------------------------------------------- |
-| `Not authenticated`    | No active session                              | Run `auth setup` (or `auth connect` / `auth login` / `auth import`) first |
-| `POLICY_BLOCKED`       | The local signing policy refused the transaction | The rule and limit are named; change them with `policy set` or `policy clear` |
-| Rejected in wallet     | The WalletConnect wallet declined the request   | Nothing was sent; retry when ready              |
-| `Insufficient balance` | Not enough tokens for the operation             | Check `balance` and adjust the amount              |
-| `Simulation failed`    | An RPC estimate or contract preflight rejected the request | Verify parameters and token availability |
-| `No route found`       | No liquidity path exists for the token pair     | Try a different pair or check the chain             |
-| `Slippage exceeded`    | Price moved beyond tolerance                    | Retry or increase slippage with `--slippage`        |
-| `Session expired`      | Privy session timed out (7 days)                | Re-authenticate with `auth login`                   |
-| `Invalid address`      | Recipient address is malformed                  | Verify the address starts with `0x` and is valid    |
-| `Rate limit`           | Too many requests in a short period             | Retry shortly; set a custom RPC if 429 errors persist |
+| Error                                       | Cause                                                          | Resolution                                                                                     |
+| ------------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `TX_UNCONFIRMED`                            | The transaction was sent and its outcome is unknown            | Look it up with `tx-status`; do not repeat it                                                  |
+| `TX_REVERTED`, `TX_REPLACED`                | It failed on-chain, or was cancelled or replaced in the wallet | It did not happen. Check `balance` before trying again                                         |
+| `TX_NOT_FOUND`                              | No endpoint knows this transaction                             | Check the hash and `--chain`, and look again in a minute                                       |
+| `POLICY_BLOCKED`                            | Your signing policy or a built-in limit refused it             | The rule is named; change it with `policy set` or `policy clear` if you want to                |
+| `CONFIRMATION_REQUIRED`                     | A question could not be asked without a terminal               | Run it in a terminal, or add `--yes` if you mean it                                            |
+| `NOT_AUTHENTICATED`, `SESSION_EXPIRED`      | No active session, or it has ended (Privy: after 7 days)       | Run `auth setup`, or `auth connect` / `auth login` / `auth import`                             |
+| `WALLET_REJECTED`                           | You declined the request in your wallet                        | Nothing was sent; retry when ready                                                             |
+| `WALLET_ERROR`                              | The wallet did not pair or cannot sign, or the session file cannot be read | The message says what to do                                                         |
+| `INSUFFICIENT_FUNDS`                        | Not enough of the token, or of the native coin for the fee     | Check `balance` and adjust the amount                                                          |
+| `SIMULATION_FAILED`                         | The transaction would fail on-chain, so it was not sent        | The message has the reason                                                                     |
+| `PRICE_MOVED`                               | The swap gives less than the minimum you agreed to             | Get a new quote                                                                                |
+| `PRICE_IMPACT`                              | The swap loses too much of its value, or a price is missing    | Try a smaller amount, or raise `--max-price-impact`                                            |
+| `ROUTE_NOT_FOUND`                           | No way to trade this pair and amount                           | Try a different pair, amount or chain                                                          |
+| `ROUTE_REJECTED`                            | The route was not the swap you asked for                       | Nothing was signed; get a new quote                                                            |
+| `HEALTH_FACTOR`                             | It would leave the Aave position close to liquidation          | `details.largestSafeAmount` is what fits                                                       |
+| `TOKEN_NOT_SUPPORTED`, `TOKEN_AMBIGUOUS`    | The token is not on the list, or several share the symbol      | Search with `tokens`, or use the address                                                       |
+| `INVALID_AMOUNT`, `INVALID_ADDRESS`, `VALIDATION_ERROR`, `UNSUPPORTED_CHAIN` | An argument is wrong          | The message says how to write it                                                               |
+| `RPC_ERROR`, `FIBROUS_ERROR`                | An RPC endpoint or the Fibrous API did not answer, or refused  | Retry shortly, then run `doctor`; for rate limits, set an endpoint of your own with `config set-rpc` |
+| `PRIVY_ERROR`                               | A wrong code, too many attempts, a transaction over Privy's limit, or no answer from `fibx-server` | The message says which                                      |
+| `DECRYPTION_FAILED`                         | The key file or `FIBX_SESSION_SECRET` has changed              | Nothing was deleted; restore it as the message says                                            |

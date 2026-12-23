@@ -1,6 +1,6 @@
 ---
 title: "Supported Chains"
-description: "Chain-specific reference for FibX — native tokens, CLI flags, feature availability, and block explorers."
+description: "Chain-specific reference for FibX — native tokens, CLI flags, feature availability, default limits, RPC endpoints, and block explorers."
 ---
 
 FibX supports three EVM-compatible chains. Commands that accept `--chain`
@@ -15,25 +15,29 @@ targets Base.
 | HyperEVM | HYPE         | 999      | `--chain hyperevm` | No      |
 | Monad    | MON          | 143      | `--chain monad`    | No      |
 
-<Note>
-  Citrea was delisted by Fibrous on 2026-08-10 and withdrawn from FibX in
-  v0.10.0. `--chain citrea` is refused, and the portfolio no longer queries it.
-</Note>
-
 ## Chain Details
+
+**Default fee limit** is the most FibX lets one transaction pay the network, unless
+you set `<chain>.maxFee` in the
+[signing policy](/fibx-agent/signing#the-local-signing-policy). Over WalletConnect
+your wallet sets the fee. **RPC endpoints** are tried in this order: when one fails
+or throttles, FibX goes on with the next.
 
 <AccordionGroup>
   <Accordion title="Base" icon="ethereum">
     Base is Coinbase's Layer 2 network built on the OP Stack. It is the default
     for chain-aware FibX commands and the only chain with Aave V3 support.
 
-    | Property       | Value                                  |
-    | -------------- | -------------------------------------- |
-    | Native Token   | ETH                                    |
-    | Chain ID       | 8453                                   |
-    | CLI Flag       | `--chain base`                         |
-    | Aave V3        | Yes                                    |
-    | Explorer       | [BaseScan](https://basescan.org)       |
+    | Property          | Value                                                                                          |
+    | ----------------- | ---------------------------------------------------------------------------------------------- |
+    | Native Token      | ETH                                                                                            |
+    | Wrapped Token     | WETH                                                                                           |
+    | Chain ID          | 8453                                                                                           |
+    | CLI Flag          | `--chain base`                                                                                 |
+    | Aave V3           | Yes                                                                                            |
+    | Default Fee Limit | 0.005 ETH                                                                                      |
+    | RPC Endpoints     | `mainnet.base.org`, `base.drpc.org`, `base-rpc.publicnode.com`                                 |
+    | Explorer          | [BaseScan](https://basescan.org)                                                               |
 
     ```bash
     # Base-default commands, cross-chain portfolio, and Base-only Aave
@@ -48,13 +52,16 @@ targets Base.
   <Accordion title="HyperEVM" icon="bolt">
     HyperEVM is the EVM-compatible execution environment within the Hyperliquid ecosystem, enabling smart contract deployment alongside Hyperliquid's high-performance order book.
 
-    | Property       | Value                                                              |
-    | -------------- | ------------------------------------------------------------------ |
-    | Native Token   | HYPE                                                               |
-    | Chain ID       | 999                                                                |
-    | CLI Flag       | `--chain hyperevm`                                                 |
-    | Aave V3        | No                                                                 |
-    | Explorer       | [HyperEVM Scan](https://hyperevmscan.io)                         |
+    | Property          | Value                                                                                          |
+    | ----------------- | ---------------------------------------------------------------------------------------------- |
+    | Native Token      | HYPE                                                                                           |
+    | Wrapped Token     | WHYPE                                                                                          |
+    | Chain ID          | 999                                                                                            |
+    | CLI Flag          | `--chain hyperevm`                                                                             |
+    | Aave V3           | No                                                                                             |
+    | Default Fee Limit | 0.2 HYPE                                                                                       |
+    | RPC Endpoints     | `rpc.hyperliquid.xyz`, `hyperliquid.drpc.org`, `rpc.hypurrscan.io`                             |
+    | Explorer          | [HyperEVM Scan](https://hyperevmscan.io)                                                       |
 
     ```bash
     npx fibx@latest balance --chain hyperevm
@@ -66,13 +73,16 @@ targets Base.
   <Accordion title="Monad" icon="circle-nodes">
     Monad is a high-performance EVM-compatible Layer 1 blockchain designed for parallel transaction execution, delivering high throughput while maintaining full Ethereum compatibility.
 
-    | Property       | Value                                                    |
-    | -------------- | -------------------------------------------------------- |
-    | Native Token   | MON                                                      |
-    | Chain ID       | 143                                                      |
-    | CLI Flag       | `--chain monad`                                          |
-    | Aave V3        | No                                                       |
-    | Explorer       | [Monad Vision](https://monadvision.com)                  |
+    | Property          | Value                                                                                          |
+    | ----------------- | ---------------------------------------------------------------------------------------------- |
+    | Native Token      | MON                                                                                            |
+    | Wrapped Token     | WMON                                                                                           |
+    | Chain ID          | 143                                                                                            |
+    | CLI Flag          | `--chain monad`                                                                                |
+    | Aave V3           | No                                                                                             |
+    | Default Fee Limit | 50 MON                                                                                         |
+    | RPC Endpoints     | `rpc-mainnet.monadinfra.com`, `rpc.monad.xyz`, `monad-mainnet.drpc.org`                        |
+    | Explorer          | [Monad Vision](https://monadvision.com)                                                        |
 
     ```bash
     npx fibx@latest balance --chain monad
@@ -82,27 +92,44 @@ targets Base.
   </Accordion>
 </AccordionGroup>
 
+To use an RPC endpoint of your own, see
+[config](/fibx-agent/cli-commands#config-rpc-configuration).
+
+## Contracts FibX Approves
+
+FibX lets only these contracts spend a token, and only for the amount a
+transaction needs unless you pass `--approve-max`:
+
+| Contract       | Chains                 | Address                                      |
+| -------------- | ---------------------- | -------------------------------------------- |
+| Fibrous router | Base, HyperEVM, Monad  | `0x274602a953847d807231d2370072f5f4e4594b44` |
+| Aave V3 pool   | Base                   | `0xA238Dd80C259a72e81d7e4664a9801593F98d1c5` |
+
 ## Feature Availability by Chain
 
-| Feature             | Base | HyperEVM | Monad |
-| ------------------- | ---- | -------- | ----- |
-| Balance Check       | Yes  | Yes      | Yes   |
-| Portfolio View      | Yes  | Yes      | Yes   |
-| Token Transfers     | Yes  | Yes      | Yes   |
-| Token Swaps         | Yes  | Yes      | Yes   |
-| Signing Policy Cap  | Yes  | Yes      | Yes   |
-| Aave V3             | Yes  | No       | No    |
-| Aave Markets        | Yes  | No       | No    |
-| Tx Status           | Yes  | Yes      | Yes   |
-| Send/Trade Preview  | Yes  | Yes      | Yes   |
-| Aave Action Preview | Yes  | No       | No    |
-| JSON Output         | Yes  | Yes      | Yes   |
+| Feature               | Base | HyperEVM | Monad             |
+| --------------------- | ---- | -------- | ----------------- |
+| Balance Check         | Yes  | Yes      | Yes               |
+| Portfolio View        | Yes  | Yes      | Yes               |
+| Token Transfers       | Yes  | Yes      | Yes               |
+| Token Swaps           | Yes  | Yes      | Yes               |
+| Signing Policy        | Yes  | Yes      | Yes               |
+| Approvals and Revoke  | Yes  | Yes      | Yes               |
+| Aave V3               | Yes  | No       | No                |
+| Tx Status and History | Yes  | Yes      | Yes               |
+| Send/Trade Preview    | Yes  | Yes      | Yes, with a limit |
+| JSON Output           | Yes  | Yes      | Yes               |
+
+The limit on Monad: the public endpoints cannot run an approval and the swap after
+it together. A preview of such a swap checks the balance, the price and the policy,
+and does not run the swap itself.
 
 ## Selecting a Chain
 
-Use `--chain` with chain-aware commands such as `quote`, `status`, `balance`,
-`send`, `trade`, and `tx-status`. Aave commands always target Base, `portfolio`
-queries every supported chain, and `address`/`wallets` are chain-independent.
+Use `--chain` with chain-aware commands such as `quote`, `tokens`, `status`,
+`balance`, `send`, `trade`, `approvals`, `revoke`, and `tx-status`. `history` covers
+every chain unless you name one, `portfolio` always does, and `address`/`wallets`
+are chain-independent. Aave commands refuse any chain but Base.
 
 ```bash
 # Explicit chain selection
