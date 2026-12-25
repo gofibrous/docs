@@ -1,6 +1,6 @@
-# Fibrous Finance Documentation
+# Fibrous Documentation
 
-Official documentation for [Fibrous Finance](https://fibrous.finance) - a DEX aggregator providing optimal token swap routing across multiple blockchain networks.
+Official documentation for [Fibrous](https://www.fibrous.finance), a multi-chain DEX aggregator on Starknet, Base, HyperEVM and Monad.
 
 **Live docs**: [docs.fibrous.finance](https://docs.fibrous.finance)
 

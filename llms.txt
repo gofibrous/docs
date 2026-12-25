@@ -1,13 +1,13 @@
-# Fibrous Finance Documentation
+# Fibrous Documentation
 
-> Fibrous is a leading DeFi aggregator providing optimal token swap routing across multiple blockchain networks. Our API, SDK, and smart contracts enable developers to integrate best-rate execution into their applications.
+> Fibrous is a multi-chain DEX aggregator. It splits every trade across the liquidity on Starknet, Base, HyperEVM or Monad for the best executable price, and settles it in one transaction. Developers can use it through the API, the SDK and the smart contracts.
 
 ## Overview
 
 ### Get Started
 
 - [What is Fibrous?](/essentials/inspiration-for-aggregator): Learn about how Fibrous started and why we need a DEX aggregator
-- [FAQ](/essentials/faq): Frequently asked questions about Fibrous Finance
+- [FAQ](/essentials/faq): Frequently asked questions about Fibrous
 
 ### Fibrous Interface
 
@@ -95,12 +95,12 @@
 
 - [GitHub](https://github.com/fibrous-finance): Open source repositories and contributions
 - [Discord](https://discord.gg/fibrous): Join our community for support and discussions
-- [Twitter/X](https://x.com/fibrousfinance): Follow for updates and announcements
+- [X](https://x.com/fibrousfinance): Follow for updates and announcements
 - [YouTube](https://youtube.com/@fibrousfinance): Video tutorials and guides
-- [Blog](https://blog.fibrous.finance): Technical articles and product updates
-- [Farcaster](https://warpcast.com/fibrous): Connect on Farcaster
-- [Brand Assets](/external-links/brand-assets): Official logos and brand guidelines
-- [Live App](https://app.fibrous.finance): Try Fibrous Finance live
+- [Blog](https://www.fibrous.finance/blog): Technical articles and product updates
+- [Farcaster](https://farcaster.xyz/fibrousfinance): Connect on Farcaster
+- [Brand Assets](https://www.fibrous.finance/brand-assets): Logos, icons, colours, the press kit and the brand guidelines
+- [Live App](https://app.fibrous.finance): Try the Fibrous app
 
 ---
 

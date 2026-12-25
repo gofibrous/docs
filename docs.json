@@ -3,11 +3,11 @@
   "theme": "mint",
   "name": "Fibrous Documentation",
   "colors": {
-    "primary": "#11B2BA",
+    "primary": "#0A6E73",
     "light": "#11B2BA",
-    "dark": "#11B2BA"
+    "dark": "#0A6E73"
   },
-  "favicon": "/logo/default-circle-symbol.svg",
+  "favicon": "/logo/fibrous-favicon-32.svg",
   "api": {
     "baseUrl": "https://api.fibrous.finance"
   },
@@ -198,8 +198,8 @@
     ]
   },
   "logo": {
-    "light": "/logo/dark-wordmark-symbol.svg",
-    "dark": "/logo/light-wordmark-symbol.svg"
+    "light": "/logo/fibrous-logo-duo-on-light.svg",
+    "dark": "/logo/fibrous-logo-duo-on-dark.svg"
   },
   "navbar": {
     "links": [
